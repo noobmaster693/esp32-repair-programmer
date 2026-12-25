@@ -27,7 +27,7 @@ python host/prog.py profiles
 python host/prog.py simulate spi-nor|i2c-eeprom|spi-eeprom|microwire|ite|serprog
 python host/prog.py diff original.bin new.bin
 python host/prog.py edid edid.bin
-python host/prog.py us70 --lspci "..." --slot "known-good M.2" --confirm-target --resistance-ohm 1234
+python host/prog.py us70 --lspci "..." --nvme-list "..." --slot "known-good M.2" --target-node /dev/nvme0n1 --confirm-target --resistance-ohm 1234
 python host/prog.py plan esp|stm32|swd|avr|flashrom|spi-nand|emmc|ufs --image fw.bin
 ```
 
