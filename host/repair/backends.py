@@ -96,6 +96,8 @@ class SerialBackend:
             raise DeviceError(f"unsupported target voltage {voltage}")
         if voltage is not None:
             self._requested_voltage = voltage
+        if self._requested_voltage is None:
+            self._requested_voltage = 1.8  # fail-safe default for unprofiled raw access
         now = time.monotonic()
         state = {}
         if not self._unlocked_at or now - self._unlocked_at >= 60.0:
@@ -126,6 +128,15 @@ class SerialBackend:
             self.command(f"voltage {wanted_voltage:.1f}")
             self._voltage = wanted_voltage
         if not self._oe_enabled:
+            sense, _ = self.command("sense")
+            try:
+                measured = float(sense["volts"])
+            except (KeyError, TypeError, ValueError):
+                raise DeviceError("target voltage sense unavailable; refusing to enable OE")
+            if measured < 0.5 or abs(measured - self._requested_voltage) > 0.35:
+                raise DeviceError(
+                    f"target VCC sense {measured:.3f} V does not match selected "
+                    f"{self._requested_voltage:.1f} V; check target power, wiring and calibration")
             self.command("oe on")
             self._oe_enabled = True
     def prepare_target(self, voltage):
