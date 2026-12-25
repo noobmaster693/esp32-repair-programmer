@@ -11,8 +11,6 @@ from .errors import DeviceError
 ACK, NAK = 0x06, 0x15
 NOP, Q_IFACE, Q_CMDMAP, Q_PGMNAME, Q_SERBUF, Q_BUSTYPE = 0x00,0x01,0x02,0x03,0x04,0x05
 Q_OPBUF, Q_WRNMAXLEN, Q_RDNMAXLEN = 0x07, 0x08, 0x11
-O_INIT, O_WRITEB, O_WRITEN, O_DELAY, O_EXEC = 0x0B, 0x0C, 0x0D, 0x0E, 0x0F
-R_BYTE, R_NBYTES = 0x09, 0x0A
 SYNCNOP, S_BUSTYPE, O_SPIOP, S_SPI_FREQ, S_PIN_STATE, S_SPI_MODE = \
     0x10, 0x12, 0x13, 0x14, 0x15, 0x17
 SUPPORTED = {NOP,Q_IFACE,Q_CMDMAP,Q_PGMNAME,Q_SERBUF,Q_BUSTYPE,Q_OPBUF,
@@ -29,11 +27,9 @@ def cmdmap() -> bytes:
 
 class SerprogDevice:
     """Feed bytes, get response bytes. spi_transfer(write, read_len)->bytes."""
-    def __init__(self, spi_transfer, parallel=None):
+    def __init__(self, spi_transfer):
         self.spi = spi_transfer
-        self.parallel = parallel or {}     # addr -> byte, for R/O parallel ops
         self.buf = bytearray()
-        self.opbuf = []
         self.pin_state = 0
         self.spi_freq = 1_000_000
         self.spi_mode = 0
