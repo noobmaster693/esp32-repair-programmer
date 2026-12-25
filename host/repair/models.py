@@ -206,8 +206,12 @@ class MicrowireModel:
         addr_bits = bits[3:3+self.address_bits]
         rest = bits[3+self.address_bits:]
         addr = int(addr_bits, 2) if addr_bits else 0
-        if opcode == "10":      # READ: one dummy zero bit, then the word
-            return self.data[addr % self.words]
+        if opcode == "10":      # READ: dummy zero bit followed by the word
+            raw = self.data[addr % self.words]
+            # A caller requesting only word_bits samples misses the dummy bit
+            # and receives a one-bit-shifted value. The correct transfer asks
+            # for word_bits+1 and masks off the leading dummy bit.
+            return raw if read_bits >= self.word_bits + 1 else raw >> 1
         if opcode == "01":      # WRITE
             if self.write_enabled and len(rest) >= self.word_bits:
                 self.data[addr % self.words] = int(rest[:self.word_bits], 2)
