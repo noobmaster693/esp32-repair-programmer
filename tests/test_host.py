@@ -43,6 +43,27 @@ class TestSpiNor(unittest.TestCase):
             dev.workflow(image, confirm=confirm_token("TEST", image))
         with self.assertRaises(SafetyError):
             dev.workflow(image, confirm="PROGRAM TEST wrong", blank_replacement=True)
+    def test_unaligned_range_preserves_bytes_outside_requested_image(self):
+        initial = pat(262144, 31)
+        dev, model = nor_dev(initial=initial)
+        offset = 65537
+        image = pat(3001, 32)
+        log = dev.workflow(image, offset=offset,
+                           confirm=confirm_token("TEST", image),
+                           original=initial, full_image=False)
+        self.assertEqual(log["result"], "verified")
+        self.assertEqual(bytes(model.data[:offset]), initial[:offset])
+        end = offset + len(image)
+        self.assertEqual(bytes(model.data[end:]), initial[end:])
+        self.assertEqual(bytes(model.data[offset:end]), image)
+        self.assertEqual(log["preserved_prefix_bytes"], offset % 4096)
+        self.assertEqual(log["preserved_suffix_bytes"], (-end) % 4096)
+
+    def test_direct_unaligned_erase_is_refused(self):
+        dev, _ = nor_dev()
+        with self.assertRaises(ProfileError):
+            dev.erase_range(1, 4096)
+
     def test_disconnect_and_mismatch_and_short_read(self):
         dev, _ = nor_dev(faults=models.Faults(disconnect_after_ops=5))
         with self.assertRaises(TransportError):
@@ -90,6 +111,23 @@ class TestEeproms(unittest.TestCase):
             128, 8, 7)), mp, word_bits=8)
         self.assertEqual(dev8.workflow(image, confirm=confirm_token(mp.name, image),
                                        blank_replacement=True)["result"], "verified")
+    def test_spi_eeprom_waits_for_wip_and_times_out(self):
+        p = profiles.SPI_EEPROM["25LC256"]
+        model = models.SpiEepromModel(p.capacity, p.page_size, p.address_bytes,
+                                      write_busy_polls=4)
+        dev = SpiEeprom(SimulatedBackend(spi_eeprom=model), p)
+        payload = pat(180, 41)
+        dev.write(0, payload)
+        self.assertEqual(dev.read(0, len(payload)), payload)
+        self.assertEqual(model.busy_polls, 0)
+
+        stuck = models.SpiEepromModel(p.capacity, p.page_size, p.address_bytes,
+                                      stuck_busy=True)
+        stuck_dev = SpiEeprom(SimulatedBackend(spi_eeprom=stuck), p,
+                              ready_timeout=0.005, poll_interval=0.001)
+        with self.assertRaisesRegex(DeviceError, "WIP timeout"):
+            stuck_dev.write(0, b"\\x00")
+
     def test_edid_parse(self):
         block = bytearray(128)
         block[:8] = bytes([0,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0])
@@ -127,6 +165,13 @@ class TestSerprogAndProtocol(unittest.TestCase):
         client = SerprogClient(device.feed)
         client.sync(); self.assertEqual(client.iface(), 1)
         self.assertEqual(client.spi_op(bytes([0x9F]), 3), bytes([0xEF,0x40,0x18]))
+        self.assertEqual(device.feed(bytes([0x05])), bytes([ACK, 0x08]))
+        advertised = device.feed(bytes([0x02]))
+        self.assertEqual(advertised[0], ACK)
+        command_map = advertised[1:]
+        for unsupported in range(0x09, 0x10):
+            self.assertFalse(command_map[unsupported // 8] & (1 << (unsupported % 8)))
+        self.assertEqual(device.feed(bytes([0x09])), bytes([NAK]))
         # unknown command NAKs; oversize SPI op NAKs without desync
         self.assertEqual(device.feed(bytes([0x7F])), bytes([NAK]))
         resp = device.feed(bytes([0x13]) + (9999).to_bytes(3,"little")
