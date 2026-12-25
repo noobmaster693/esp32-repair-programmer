@@ -47,6 +47,12 @@ Exit status is nonzero on firmware `ERR`, timeout, or short response.
 the eFlash sequence is validated (docs/PROGRESS.md B-ITE-1).
 
 ## flashrom via serprog
+Before a physical session, identify the exact target and measure its voltage.
+Unlock, select the matching voltage (`voltage 1.8` or `voltage 3.3`), then
+enable OE. The firmware returns to locked/OE-off/power-off/1.8V on lock or
+120-second expiry. The serprog session renews its unlock while active and
+locks/de-energizes when it exits.
+
 Unlock first if writing, then enter serprog mode and point flashrom at the
 same serial port:
 ```text
