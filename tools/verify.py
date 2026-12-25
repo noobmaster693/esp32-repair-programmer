@@ -25,12 +25,12 @@ def run(name, argv, **kw):
     results.append({"check": name, "status": "pass" if ok else "FAIL"})
     return ok
 
-def skip(name, reason):
-    status = "FAIL" if STRICT_SKIPS else "skipped"
-    label = "FAIL (strict skip)" if STRICT_SKIPS else "SKIPPED"
+def skip(name, reason, requested=False):
+    failed = STRICT_SKIPS and requested
+    status = "FAIL" if failed else "skipped"
+    label = "FAIL (strict skip)" if failed else "SKIPPED"
     print(f"\n== {name}: {label} ({reason})")
-    results.append({"check": name, "status": status.lower() if status == "FAIL" else status,
-                    "reason": reason})
+    results.append({"check": name, "status": status, "reason": reason})
 
 def main():
     ap = argparse.ArgumentParser()
@@ -54,12 +54,25 @@ def main():
         try:
             with open(path, encoding="utf-8") as fh:
                 payload = json.load(fh)
-            required = {"lspci", "lsblk", "nvme_list", "dmesg"}
+            required = {"lspci", "lsblk", "nvme_list", "dmesg", "expected"}
             if not isinstance(payload, dict) or not required.issubset(payload):
-                raise ValueError("fixture must contain lspci, lsblk, nvme_list and dmesg")
-            run("US70 fixture " + fixture, [py, "host/prog.py", "us70",
-                "--lspci", payload["lspci"], "--lsblk", payload["lsblk"],
-                "--nvme-list", payload["nvme_list"], "--dmesg", payload["dmesg"]])
+                raise ValueError("fixture must contain lspci, lsblk, nvme_list, dmesg and expected")
+            argv = [py, "host/prog.py", "us70", "--lspci", payload["lspci"],
+                    "--lsblk", payload["lsblk"], "--nvme-list", payload["nvme_list"],
+                    "--dmesg", payload["dmesg"]]
+            if payload.get("target_node"):
+                argv += ["--target-node", payload["target_node"]]
+            if payload.get("target_confirmed", False):
+                argv.append("--confirm-target")
+            proc = subprocess.run(argv, cwd=ROOT, capture_output=True, text=True)
+            actual = json.loads(proc.stdout).get("classification") if proc.returncode == 0 else None
+            ok = proc.returncode == 0 and actual == payload["expected"]
+            results.append({"check": "US70 fixture " + fixture,
+                            "status": "pass" if ok else "FAIL",
+                            "expected": payload["expected"], "actual": actual})
+            if not ok:
+                print(proc.stdout[-2000:], file=sys.stdout)
+                print(proc.stderr[-2000:], file=sys.stderr)
         except (OSError, ValueError, TypeError) as exc:
             results.append({"check": "US70 fixture " + fixture, "status": "FAIL",
                             "reason": str(exc)})
@@ -85,7 +98,8 @@ def main():
             run("PlatformIO firmware build", [pio, "run", "-e", "esp32dev"])
         else:
             skip("PlatformIO firmware build",
-                 "pio not installed; install PlatformIO or use CI (.github/workflows/build.yml)")
+                 "pio not installed; install PlatformIO or use CI (.github/workflows/build.yml)",
+                 requested=True)
     else:
         skip("PlatformIO firmware build", "not requested; pass --firmware")
 
@@ -106,7 +120,7 @@ def main():
         else:
             skip("Espressif QEMU boot + status",
                  "qemu-system-xtensa (Espressif fork) and/or firmware.elf not present; "
-                 "see docs/VERIFICATION.md")
+                 "see docs/VERIFICATION.md", requested=True)
     else:
         skip("Espressif QEMU boot + status", "not requested; pass --qemu")
 
