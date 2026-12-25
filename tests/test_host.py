@@ -1,0 +1,257 @@
+import os, sys, unittest
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "host"))
+from repair import profiles, models, us70, external, capture
+from repair.backends import SimulatedBackend, parse_response
+from repair.errors import DeviceError, SafetyError, TransportError, VerifyError, ProfileError
+from repair.images import diff_ranges, parse_intel_hex, parse_edid, sha256
+from repair.operations import SpiNor, I2cEeprom, SpiEeprom, Microwire, confirm_token
+from repair.ite import IteWorkflow, validate_image
+from repair.serprog import SerprogDevice, SerprogClient, ACK, NAK
+
+def pat(n, seed=0): return bytes(((i*37+seed) & 0xFF) for i in range(n))
+
+def nor_dev(cap=262144, faults=None, initial=None):
+    p = profiles.SpiNorProfile("TEST", bytes([0xEF,0x40,0x18]), cap)
+    m = models.SpiNorModel(cap, initial=initial, faults=faults)
+    return SpiNor(SimulatedBackend(spi_nor=m), p), m
+
+class TestSpiNor(unittest.TestCase):
+    def test_full_cycle_backup_program_verify_restore(self):
+        dev, m = nor_dev(initial=pat(262144, 1))
+        original, meta = dev.backup(repeats=3)
+        self.assertEqual(meta["sha256"], sha256(original))
+        image = pat(262144, 2)
+        log = dev.workflow(image, confirm=confirm_token("TEST", image), original=original)
+        self.assertEqual(log["result"], "verified")
+        dev2 = SpiNor(SimulatedBackend(spi_nor=m), dev.p)
+        log2 = dev2.workflow(original, confirm=confirm_token("TEST", original), original=image)
+        self.assertEqual(log2["result"], "verified")
+        self.assertEqual(bytes(m.data), original)
+    def test_range_program_preserves_outside(self):
+        dev, m = nor_dev(initial=pat(262144, 3))
+        image = pat(8192, 4)
+        dev.workflow(image, offset=65536, confirm=confirm_token("TEST", image),
+                     original=bytes(m.data), full_image=False)
+        self.assertEqual(bytes(m.data[65536:73728]), image)
+        self.assertEqual(m.data[0], pat(262144,3)[0])
+    def test_wrong_size_and_no_original_and_bad_confirm_refused(self):
+        dev, _ = nor_dev()
+        with self.assertRaises(ProfileError):
+            dev.workflow(b"\x00"*10, confirm="x", original=b"")
+        image = pat(262144)
+        with self.assertRaises(SafetyError):
+            dev.workflow(image, confirm=confirm_token("TEST", image))
+        with self.assertRaises(SafetyError):
+            dev.workflow(image, confirm="PROGRAM TEST wrong", blank_replacement=True)
+    def test_unaligned_range_preserves_bytes_outside_requested_image(self):
+        initial = pat(262144, 31)
+        dev, model = nor_dev(initial=initial)
+        offset = 65537
+        image = pat(3001, 32)
+        log = dev.workflow(image, offset=offset,
+                           confirm=confirm_token("TEST", image),
+                           original=initial, full_image=False)
+        self.assertEqual(log["result"], "verified")
+        self.assertEqual(bytes(model.data[:offset]), initial[:offset])
+        end = offset + len(image)
+        self.assertEqual(bytes(model.data[end:]), initial[end:])
+        self.assertEqual(bytes(model.data[offset:end]), image)
+        self.assertEqual(log["preserved_prefix_bytes"], offset % 4096)
+        self.assertEqual(log["preserved_suffix_bytes"], (-end) % 4096)
+
+    def test_direct_unaligned_erase_is_refused(self):
+        dev, _ = nor_dev()
+        with self.assertRaises(ProfileError):
+            dev.erase_range(1, 4096)
+
+    def test_disconnect_and_mismatch_and_short_read(self):
+        dev, _ = nor_dev(faults=models.Faults(disconnect_after_ops=5))
+        with self.assertRaises(TransportError):
+            dev.backup()
+        dev, _ = nor_dev(faults=models.Faults(corrupt_read_at=100))
+        image = pat(262144, 5)
+        with self.assertRaises(VerifyError):
+            dev.workflow(image, confirm=confirm_token("TEST", image), blank_replacement=True)
+        dev, _ = nor_dev(faults=models.Faults(short_read=True))
+        with self.assertRaises(TransportError):
+            dev.read(0, 512)
+    def test_identify_gd25_named_target(self):
+        p = profiles.SPI_NOR["GD25LR128DSIG"]
+        self.assertEqual(p.capacity, 16*1024*1024)
+        self.assertEqual(p.voltage, 1.8)
+        self.assertEqual(p.qualification, "named")   # not claimed physical
+
+class TestEeproms(unittest.TestCase):
+    def test_i2c_24c02_edid_and_24c256(self):
+        for name in ("24C02", "24C256", "24C512"):
+            p = profiles.I2C_EEPROM[name]
+            b = SimulatedBackend(i2c_eeprom=models.I2cEepromModel(
+                p.capacity, p.page_size, p.address_bytes, p.base_address,
+                faults=models.Faults(nack_first=2)))
+            dev = I2cEeprom(b, p)
+            image = pat(p.capacity, 6)
+            log = dev.workflow(image, confirm=confirm_token(name, image),
+                               blank_replacement=True)
+            self.assertEqual(log["result"], "verified")
+    def test_spi_eeprom_and_microwire_x16_x8(self):
+        p = profiles.SPI_EEPROM["25LC256"]
+        dev = SpiEeprom(SimulatedBackend(spi_eeprom=models.SpiEepromModel(
+            p.capacity, p.page_size, p.address_bytes)), p)
+        image = pat(p.capacity, 7)
+        self.assertEqual(dev.workflow(image, confirm=confirm_token(p.name, image),
+                                      blank_replacement=True)["result"], "verified")
+        mp = profiles.MICROWIRE["93C46"]
+        dev = Microwire(SimulatedBackend(microwire=models.MicrowireModel(
+            mp.words, 16, mp.address_bits)), mp)
+        image = pat(mp.capacity, 8)
+        self.assertEqual(dev.workflow(image, confirm=confirm_token(mp.name, image),
+                                      blank_replacement=True)["result"], "verified")
+        # x8 organisation: 128 words, 7 address bits
+        dev8 = Microwire(SimulatedBackend(microwire=models.MicrowireModel(
+            128, 8, 7)), mp, word_bits=8)
+        self.assertEqual(dev8.workflow(image, confirm=confirm_token(mp.name, image),
+                                       blank_replacement=True)["result"], "verified")
+    def test_spi_eeprom_waits_for_wip_and_times_out(self):
+        p = profiles.SPI_EEPROM["25LC256"]
+        model = models.SpiEepromModel(p.capacity, p.page_size, p.address_bytes,
+                                      write_busy_polls=4)
+        dev = SpiEeprom(SimulatedBackend(spi_eeprom=model), p)
+        payload = pat(180, 41)
+        dev.write(0, payload)
+        self.assertEqual(dev.read(0, len(payload)), payload)
+        self.assertEqual(model.busy_polls, 0)
+
+        stuck = models.SpiEepromModel(p.capacity, p.page_size, p.address_bytes,
+                                      stuck_busy=True)
+        stuck_dev = SpiEeprom(SimulatedBackend(spi_eeprom=stuck), p,
+                              ready_timeout=0.005, poll_interval=0.001)
+        with self.assertRaisesRegex(DeviceError, "WIP timeout"):
+            stuck_dev.write(0, b"\x00")
+
+    def test_edid_parse(self):
+        block = bytearray(128)
+        block[:8] = bytes([0,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0])
+        block[8:10] = ((4 << 10) | (5 << 5) | 12).to_bytes(2, "big")  # DEL-ish
+        block[127] = (-sum(block[:127])) & 0xFF
+        info = parse_edid(bytes(block))
+        self.assertTrue(info["header_ok"] and info["checksum_ok"])
+
+class TestIte(unittest.TestCase):
+    def test_triple_backup_and_program(self):
+        model = models.IteEcModel(initial=pat(262144, 9))
+        wf = IteWorkflow(model)
+        original, meta = wf.backup_triple()
+        self.assertEqual(len(original), 262144)
+        image = pat(262144, 10)
+        log = wf.program_verified(image, confirm=confirm_token("IT8227E-256", image),
+                                  original=original)
+        self.assertIn("simulated", log["result"])
+    def test_guards(self):
+        wf = IteWorkflow(models.IteEcModel())
+        with self.assertRaises(ProfileError):
+            validate_image(b"\x00"*100)
+        image = pat(262144)
+        with self.assertRaises(SafetyError):
+            wf.program_verified(image, confirm=confirm_token("IT8227E-256", image))
+        physical = IteWorkflow(models.IteEcModel(), physical=True)
+        with self.assertRaises(SafetyError):
+            physical.program_verified(image, confirm=confirm_token("IT8227E-256", image),
+                                      blank_replacement=True)
+
+class TestSerprogAndProtocol(unittest.TestCase):
+    def test_serprog_flashrom_sequence(self):
+        model = models.SpiNorModel(262144)
+        device = SerprogDevice(lambda w, r: model.spi_transfer(w, r))
+        client = SerprogClient(device.feed)
+        client.sync(); self.assertEqual(client.iface(), 1)
+        self.assertEqual(client.spi_op(bytes([0x9F]), 3), bytes([0xEF,0x40,0x18]))
+        self.assertEqual(device.feed(bytes([0x05])), bytes([ACK, 0x08]))
+        self.assertEqual(device.feed(bytes([0x12, 0x08])), bytes([ACK]))
+        self.assertEqual(device.feed(bytes([0x12, 0x09])), bytes([NAK]))
+        advertised = device.feed(bytes([0x02]))
+        self.assertEqual(advertised[0], ACK)
+        command_map = advertised[1:]
+        for unsupported in range(0x09, 0x10):
+            self.assertFalse(command_map[unsupported // 8] & (1 << (unsupported % 8)))
+        self.assertEqual(device.feed(bytes([0x09])), bytes([NAK]))
+        # unknown command NAKs; oversize SPI op NAKs without desync
+        self.assertEqual(device.feed(bytes([0x7F])), bytes([NAK]))
+        resp = device.feed(bytes([0x13]) + (9999).to_bytes(3,"little")
+                           + (0).to_bytes(3,"little") + bytes(9999))
+        self.assertEqual(resp, bytes([NAK]))
+        self.assertEqual(device.feed(bytes([0x00])), bytes([ACK]))
+    def test_err_end_is_error(self):
+        # Known baseline bug: ERR followed by END must not be success.
+        with self.assertRaises(DeviceError):
+            parse_response(["ERR LOCKED nope", "END"])
+        with self.assertRaises(TransportError):
+            parse_response(["OK status"])          # missing END = short response
+        data, payload = parse_response(["OK spi_xfer", "DATA hex=ef4018", "END"])
+        self.assertEqual(payload, bytes([0xEF,0x40,0x18]))
+
+class TestUs70(unittest.TestCase):
+    def test_classification_states(self):
+        cases = [
+            ("", "", "", "", "no_pcie_endpoint"),
+            ("01:00.0 Non-Volatile memory controller: Phison", "", "", "",
+             "pcie_without_nvme_controller"),
+            ("Non-Volatile memory controller", "", "/dev/nvme0", "",
+             "controller_without_namespace"),
+            ("Non-Volatile memory controller", "nvme0n1 1.9TB",
+             "/dev/nvme0n1 2.0 TB", "nvme0n1: I/O error",
+             "namespace_with_read_errors"),
+        ]
+        for lspci, lsblk, nvme, dmesg, expected in cases:
+            linux = us70.parse_linux_snapshot(lspci, lsblk, nvme, dmesg)
+            self.assertEqual(us70.classify(linux), expected, linux)
+    def test_report_keeps_missing_evidence(self):
+        report = us70.build_report(linux={"pcie_endpoint": False})
+        self.assertEqual(report.classification, "no_pcie_endpoint")
+        self.assertTrue(any("resistance" in m for m in report.missing_evidence))
+        self.assertTrue(any("unresolved" in m for m in report.missing_evidence))
+    def test_rail_capture_analysis(self):
+        events = us70.import_capture_csv(
+            "timestamp_us,channel,value\n0,3v3_in,3.3\n100,3v3_in,3.3\n"
+            "200,vcc_core,0.9\n300,vcc_core,0.4\n400,vcc_core,0.3\n"
+            "500,vcc_core,0.2\n0,PERST#,0\n1000,PERST#,0\n")
+        findings = {f["rail"]: f["finding"] for f in us70.analyse_rail_capture(events)}
+        self.assertEqual(findings["3v3_in"], "present")
+        self.assertEqual(findings["vcc_core"], "collapsing")
+        self.assertEqual(findings["vcc_nand"], "no_evidence")
+        self.assertEqual(findings["PERST#"], "reset_held_asserted")
+
+class TestCaptureAndExternal(unittest.TestCase):
+    def test_baud_and_uart_decode_and_sequence(self):
+        edges = [i * 9 for i in range(40)]       # ~115200 baud bit period
+        baud, conf = capture.detect_baud(edges)
+        self.assertEqual(baud, 115200)
+        # 8N1 'A' at 10 samples/bit
+        samples = [1]*10 + [0]*10
+        for b in range(8):
+            samples += [ (0x41 >> b) & 1 ] * 10
+        samples += [1]*20
+        self.assertEqual(capture.decode_uart_8n1(samples, 1000, 10000), b"A")
+        steps = [capture.SequenceStep("BOOT0","drive_high"),
+                 capture.SequenceStep("RESET","drive_low"),
+                 capture.SequenceStep("RESET","wait_ms",10),
+                 capture.SequenceStep("RESET","release")]
+        self.assertEqual(capture.validate_sequence(steps, {"BOOT0","RESET"}), [])
+        bad = [capture.SequenceStep("X","drive_high")]
+        self.assertTrue(capture.validate_sequence(bad, {"BOOT0"}))
+    def test_external_plans_and_guards(self):
+        self.assertIn("esptool", external.esp_plan("COM5","fw.bin",b"\x00").shell())
+        self.assertIn("serprog", external.flashrom_serprog_plan("COM5","fw.bin").shell())
+        layout = external.nand_layout(external.SPI_NAND["W25N01GV"], bad_blocks=[3])
+        self.assertEqual(layout["bad_blocks"], [3])
+        with self.assertRaises(SafetyError):
+            external.emmc_plan("rpmb", b"\x00", operation="restore")
+        self.assertEqual(external.emmc_plan("boot0", b"\x00")["partition"], "boot0")
+    def test_images(self):
+        self.assertEqual(diff_ranges(b"aaaa", b"aaba"), [(2,1)])
+        base, image = parse_intel_hex(":0400000001020304F2\n:00000001FF\n")
+        self.assertEqual((base, image), (0, bytes([1,2,3,4])))
+        with self.assertRaises(ProfileError):
+            parse_intel_hex(":040000000102030400\n")
+
+if __name__ == "__main__":
+    unittest.main()

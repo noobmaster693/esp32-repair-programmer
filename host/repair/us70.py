@@ -1,0 +1,162 @@
+"""Silicon Power US70 2 TB (Phison PS5016-E16) read-only diagnostic path.
+
+Classification distinguishes the four states PROJECT_GOAL.md requires and
+keeps unavailable inputs / ambiguous causes explicit. Nothing here writes
+to the drive: format, sanitize and firmware update are separate operations
+outside this collector.
+"""
+from __future__ import annotations
+import csv, io, json, re
+from dataclasses import dataclass, field, asdict
+
+STATES = ("no_pcie_endpoint", "pcie_without_nvme_controller",
+          "controller_without_namespace", "namespace_with_read_errors",
+          "namespace_healthy_readonly", "insufficient_evidence")
+
+@dataclass
+class Us70Report:
+    target: str = "Silicon Power US70 2TB (PS5016-E16-32)"
+    slot: str = ""
+    seller_symptom: str = ("Windows Disk Management saw the SSD but could not "
+                           "create a volume (seller report; possible intermittent operation)")
+    linux: dict = field(default_factory=dict)      # collector output
+    meter: dict = field(default_factory=dict)      # manual entries
+    captures: list = field(default_factory=list)   # ESP32 / scope imports
+    missing_evidence: list = field(default_factory=list)
+    classification: str = "insufficient_evidence"
+    next_steps: list = field(default_factory=list)
+    def to_dict(self): return asdict(self)
+    def to_json(self): return json.dumps(self.to_dict(), indent=2)
+
+def classify(linux: dict) -> str:
+    if not linux:
+        return "insufficient_evidence"
+    if not linux.get("pcie_endpoint"):
+        return "no_pcie_endpoint"
+    if not linux.get("nvme_controller"):
+        return "pcie_without_nvme_controller"
+    if not linux.get("namespace"):
+        return "controller_without_namespace"
+    if linux.get("read_errors"):
+        return "namespace_with_read_errors"
+    return "namespace_healthy_readonly"
+
+NEXT_STEPS = {
+    "no_pcie_endpoint": [
+        "Record unpowered 3.3V input-to-ground resistance (multimeter) before powering again",
+        "Compare 3.3V at the M.2 connector vs on-board; capture input voltage/current at startup",
+        "Map and capture local rails/enables/power-good in order; confirm fast transients on a scope",
+        "Only then check PERST#/CLKREQ# (confirmed points/levels) and reference clock with suitable instruments",
+        "Look for E16 UART / external ROM only after power, reset and clock are checked; record pad function and voltage first",
+    ],
+    "pcie_without_nvme_controller": [
+        "Capture root-port link status and kernel/AER logs across cold boots",
+        "Check controller rails/reset/clock; look for receive-only boot UART if identified",
+    ],
+    "controller_without_namespace": [
+        "Collect nvme id-ctrl and error log read-only; do not format/sanitize",
+        "Consider controller firmware service only via a verified US70-compatible path",
+    ],
+    "namespace_with_read_errors": [
+        "Prioritise a read-only image if data matters; collect SMART/error logs",
+        "Verify stable detection across cold boots on a native M.2 host",
+    ],
+    "namespace_healthy_readonly": [
+        "Verify 2TB namespace, health/error logs and non-destructive reads across cold boots",
+    ],
+    "insufficient_evidence": [
+        "Run the Linux collector in the known-good slot and record meter entries",
+    ],
+}
+
+def build_report(linux=None, meter=None, captures=None, slot="") -> Us70Report:
+    report = Us70Report(slot=slot, linux=linux or {}, meter=meter or {},
+                        captures=captures or [])
+    report.classification = classify(report.linux)
+    report.next_steps = list(NEXT_STEPS[report.classification])
+    # Missing evidence stays explicit, per the goal file.
+    if "resistance_3v3_ohm" not in report.meter:
+        report.missing_evidence.append("unpowered 3.3V input-to-ground resistance")
+    if "rail_measurements" not in report.meter:
+        report.missing_evidence.append("input and local regulator rail measurements")
+    if not report.captures:
+        report.missing_evidence.append("timestamped power/enable/reset capture")
+    if report.classification == "no_pcie_endpoint":
+        report.missing_evidence.append(
+            "cause is unresolved: input power, local sequencing, reset/clock, "
+            "controller boot, DRAM/NAND/BGA all remain possible")
+    return report
+
+# ---------------------------------------------------------- Linux collector
+def parse_linux_snapshot(lspci: str, lsblk: str = "", nvme_list: str = "",
+                         dmesg: str = "") -> dict:
+    """Parse recorded command output (injectable; tests use fixtures)."""
+    endpoint = bool(re.search(r"Non-Volatile memory controller|NVMe|Phison|PS5016",
+                              lspci, re.I))
+    # A root port alone is not an endpoint.
+    if re.search(r"PCI bridge|Root Port", lspci) and not endpoint:
+        endpoint = False
+    controller = bool(re.search(r"/dev/nvme\d+\b", nvme_list)) or \
+        bool(re.search(r"nvme\d+:.*controller", dmesg, re.I))
+    namespace = bool(re.search(r"/dev/nvme\d+n\d+", nvme_list + lsblk)) or \
+        bool(re.search(r"\bnvme\d+n\d+\b", lsblk))
+    if namespace:
+        controller = True   # a namespace cannot exist without its controller
+    read_errors = bool(re.search(r"I/O error|blk_update_request|nvme.*error|"
+                                 r"critical warning|media.*error", dmesg, re.I)) and namespace
+    capacity_tb = None
+    m = re.search(r"(\d+(?:\.\d+)?)\s*TB", nvme_list + lsblk)
+    if m: capacity_tb = float(m.group(1))
+    return {"pcie_endpoint": endpoint, "nvme_controller": controller,
+            "namespace": namespace, "read_errors": bool(read_errors),
+            "capacity_tb": capacity_tb,
+            "aer_errors": len(re.findall(r"AER|PCIe Bus Error", dmesg))}
+
+def collect_linux(runner, slot=""):
+    """runner(argv)->str. Read-only commands only."""
+    def safe(argv):
+        try: return runner(argv)
+        except Exception as exc: return f"<unavailable: {exc}>"
+    linux = parse_linux_snapshot(
+        safe(["lspci", "-nn"]), safe(["lsblk", "-o", "NAME,SIZE,TYPE,MODEL"]),
+        safe(["nvme", "list"]), safe(["dmesg", "--level=err,warn"]))
+    linux["commands"] = ["lspci -nn", "lsblk", "nvme list", "dmesg (err,warn)"]
+    return build_report(linux=linux, slot=slot)
+
+# ---------------------------------------------------------- capture import
+def import_capture_csv(text: str, source="scope"):
+    """timestamp_us,channel,value[,note] rows -> timeline dicts."""
+    events = []
+    for row in csv.DictReader(io.StringIO(text)):
+        events.append({"t_us": int(row["timestamp_us"]), "channel": row["channel"],
+                       "value": row["value"], "note": row.get("note", ""),
+                       "source": source})
+    events.sort(key=lambda e: e["t_us"])
+    return events
+
+def analyse_rail_capture(events, rails=("3v3_in","vcc_core","vcc_dram","vcc_nand"),
+                         collapse_ratio=0.85):
+    """Flag missing / collapsing rails and reset-held from a capture.
+    Expected voltages must be confirmed per point before interpretation;
+    this only reports shape, not pass/fail against invented limits."""
+    findings = []
+    by_channel = {}
+    for e in events:
+        by_channel.setdefault(e["channel"], []).append(e)
+    for rail in rails:
+        rows = by_channel.get(rail, [])
+        if not rows:
+            findings.append({"rail": rail, "finding": "no_evidence"})
+            continue
+        values = [float(r["value"]) for r in rows]
+        peak = max(values)
+        if peak <= 0:
+            findings.append({"rail": rail, "finding": "missing"})
+        elif min(values[-max(1,len(values)//4):]) < peak * collapse_ratio and len(values) > 3:
+            findings.append({"rail": rail, "finding": "collapsing", "peak": peak})
+        else:
+            findings.append({"rail": rail, "finding": "present", "peak": peak})
+    reset = by_channel.get("PERST#", [])
+    if reset and all(str(r["value"]) in ("0","0.0","low") for r in reset):
+        findings.append({"rail": "PERST#", "finding": "reset_held_asserted"})
+    return findings
