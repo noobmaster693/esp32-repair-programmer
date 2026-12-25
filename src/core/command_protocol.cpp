@@ -87,6 +87,9 @@ void printStatus() {
   Serial.printf("DATA output_enable=%d\n", safety::outputEnable() ? 1 : 0);
   Serial.printf("DATA target_power=%d\n", safety::targetPower() ? 1 : 0);
   Serial.printf("DATA target_voltage_select=%s\n", safety::voltageSelect18() ? "1.8" : "3.3");
+  uint16_t senseRaw = 0;
+  float sensedVoltage = gpio_manager::senseTargetVoltage(senseRaw);
+  Serial.printf("DATA target_voltage_sense=%.3f\n", sensedVoltage);
   Serial.printf("DATA spi_hz=%u\n", spi_bus::frequency());
   Serial.printf("DATA uart_baud=%u\n", uart_bus::baud());
   Serial.printf("DATA cpu_mhz=%u\n", getCpuFrequencyMhz());
@@ -123,13 +126,26 @@ void dispatch(char* line) {
   }
   if (cmd == "oe" && n >= 2) {
     bool on = String(tok[1]) == "on";
-    if (on && !requireUnlocked()) return;
+    if (on) {
+      if (!requireUnlocked()) return;
+      uint16_t raw = 0;
+      float sensed = gpio_manager::senseTargetVoltage(raw);
+      float expected = safety::voltageSelect18() ? 1.8f : 3.3f;
+      float delta = sensed - expected;
+      if (delta < 0) delta = -delta;
+      if (sensed < 0.5f || delta > 0.35f)
+        return err("VOLTAGE_MISMATCH", "target VCC sense must match voltage select before OE on");
+    }
     safety::setOutputEnable(on);
     Serial.printf("OK oe state=%d\n", on ? 1 : 0); return finish();
   }
   if (cmd == "power" && n >= 2) {
     bool on = String(tok[1]) == "on";
-    if (on && !requireUnlocked()) return;
+    if (on) {
+      if (!requireUnlocked()) return;
+      if (safety::outputEnable())
+        return err("POWER_BUSY", "turn OE off before enabling target power");
+    }
     safety::setTargetPower(on);
     Serial.printf("OK power state=%d\n", on ? 1 : 0); return finish();
   }
