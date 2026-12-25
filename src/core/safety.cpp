@@ -3,6 +3,9 @@
 #include <cstring>
 #include <repair/board_config.h>
 #include <repair/core/gpio_manager.h>
+#include <repair/buses/spi_bus.h>
+#include <repair/buses/i2c_bus.h>
+#include <repair/buses/uart_bus.h>
 
 namespace repair::safety {
 namespace {
@@ -25,6 +28,11 @@ bool unlock(const char* phrase) {
 }
 void lock() {
   g_unlocked = false;
+  // Stop peripherals before returning target pins to Hi-Z. A later host
+  // re-unlock will reinitialize the bus rather than reusing stale state.
+  spi_bus::end();
+  uart_bus::end();
+  i2c_bus::end(board::kIteSda, board::kIteScl);
   g_oe = false; driveControl(board::kOutputEnable, false);
   g_power = false; driveControl(board::kTargetPower, false);
   g_voltage18 = true;
