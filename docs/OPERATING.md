@@ -44,7 +44,7 @@ Exit status is nonzero on firmware `ERR`, timeout, or short response.
 `help` lists them. Summary: `version status safe lock unlock oe power sense`,
 `gpio read|hiz|drive`, `voltage 1.8|3.3`, `spi config|xfer`, `i2c scan|read|write|wr`,
 `mw xfer`, `uart begin|rx|tx`, `par read|write`, `capture run`,
-`ite probe`, `ite reg read|write`, `serprog`.
+`ite probe`, `serprog`. Raw `ite reg` access is blocked pending qualification.
 `ite read|erase|program` deliberately return `ERR ITE_NOT_QUALIFIED` until
 the eFlash sequence is validated (docs/PROGRESS.md B-ITE-1).
 
