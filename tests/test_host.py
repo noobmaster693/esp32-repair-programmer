@@ -323,12 +323,17 @@ class TestUs70(unittest.TestCase):
              "namespace_with_read_errors"),
         ]
         for lspci, lsblk, nvme, dmesg, expected in cases:
-            linux = us70.parse_linux_snapshot(lspci, lsblk, nvme, dmesg)
+            node = ("/dev/nvme0" if expected in ("pcie_without_nvme_controller",
+                                                   "controller_without_namespace")
+                    else "/dev/nvme0n1")
+            linux = us70.parse_linux_snapshot(lspci, lsblk, nvme, dmesg,
+                                               target_node=node)
             self.assertEqual(us70.classify(linux, target_confirmed=True), expected, linux)
     def test_generic_nvme_is_not_assumed_to_be_us70(self):
         linux = us70.parse_linux_snapshot(
             "01:00.0 Non-Volatile memory controller: Generic NVMe Controller",
-            "nvme0n1 2.0TB", "/dev/nvme0n1", "")
+            "nvme0n1 2.0TB", "/dev/nvme0n1", "",
+            target_node="/dev/nvme0n1")
         self.assertFalse(linux["target_match"])
         self.assertEqual(us70.classify(linux), "insufficient_evidence")
         self.assertEqual(us70.classify(linux, target_confirmed=True),
