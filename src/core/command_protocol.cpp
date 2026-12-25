@@ -386,27 +386,11 @@ void dispatch(char* line) {
       Serial.printf("DATA eflash_capacity=%u\n", ite_dbgr::kEflashCapacity);
       return finish();
     }
-    if (sub == "reg" && n >= 4) {
-      if (!requireBusEnabled()) return;
-      uint32_t reg; if (!parseU32(tok[3], reg) || reg > 0xFF)
-        return err("BAD_REG", tok[3]);
-      uint8_t value = 0, wireError = 0;
-      if (String(tok[2]) == "read") {
-        if (!requireBusEnabled()) return;
-        if (!ite_dbgr::readRegister(reg, value, wireError))
-          return err("ITE_NO_RESPONSE", String(wireError).c_str());
-        Serial.printf("OK ite_reg_read reg=0x%02X value=0x%02X\n",
-                      (unsigned)reg, value);
-        return finish();
-      }
-      if (String(tok[2]) == "write" && n >= 5) {
-        // Raw DBGR writes are not safe to expose as a generic register API:
-        // the IT8227E register side effects and eFlash sequence are not yet
-        // qualified. Keep physical writes blocked until a register allowlist
-        // and board-level sequence are validated.
-        return err("ITE_WRITE_NOT_QUALIFIED",
-                   "raw DBGR register writes are blocked pending a validated IT8227E register map and physical sequence");
-      }
+    if (sub == "reg") {
+      // Neither generic raw reads nor writes are exposed until the DBGR
+      // register map and the target-specific access sequence are qualified.
+      return err("ITE_REG_ACCESS_NOT_QUALIFIED",
+                 "raw DBGR register access is blocked pending validated IT8227E hardware sequencing");
     }
     if (sub == "read" || sub == "erase" || sub == "program") {
       // Honest refusal, not a fake success: sequence not yet qualified.
