@@ -21,8 +21,28 @@ def confirm_token(profile_name: str, image: bytes) -> str:
 def _require_confirm(profile_name, image, confirm):
     expected = confirm_token(profile_name, image)
     if confirm != expected:
-        raise SafetyError(
-            f"destructive operation refused; explicit confirmation required: {expected!r}")
+        # Never disclose the expected token in an exception or log.
+        raise SafetyError("destructive operation refused; confirmation token mismatch")
+
+def _prepare_target(backend, voltage):
+    prepare = getattr(backend, "prepare_target", None)
+    if prepare is not None:
+        prepare(voltage)
+
+def _verify_original(backend, read_fn, capacity, original, blank_replacement, label):
+    if original is not None:
+        if len(original) != capacity:
+            raise SafetyError(f"{label} original must be a full-capacity verified image")
+        current = read_fn(0, capacity)
+        if current != original or sha256(current) != sha256(original):
+            raise SafetyError(f"{label} contents do not match the supplied original backup")
+        return sha256(original)
+    if not blank_replacement:
+        raise SafetyError(f"{label} requires a verified full-device original or explicit blank replacement")
+    current = read_fn(0, capacity)
+    if any(b != 0xFF for b in current):
+        raise SafetyError(f"{label} replacement is not blank; refusing destructive operation")
+    return None
 
 def _compare(expected: bytes, actual: bytes, base=0):
     if len(actual) != len(expected):
@@ -43,11 +63,14 @@ class SpiNor:
             raise TransportError(f"SPI NOR short read: wanted {read_len}, got {len(out)}")
         return out
     def identify(self):
+        _prepare_target(self.b, self.p.voltage)
         jedec = self._xfer(bytes([0x9F]), 3)
         sfdp = self._xfer(bytes([0x5A,0,0,0,0]), 4)
-        match = None
-        if self.p.jedec_id:
-            match = jedec[:len(self.p.jedec_id)] == self.p.jedec_id
+        # A profile is actionable only with an exact three-byte JEDEC match.
+        # Manufacturer-only and generic profiles are identification hints,
+        # never authorization to erase/program.
+        match = (len(self.p.jedec_id) == 3 and jedec == self.p.jedec_id
+                 and jedec not in (b"\x00\x00\x00", b"\xFF\xFF\xFF"))
         return {"jedec": jedec.hex(), "sfdp_signature_ok": sfdp == b"SFDP",
                 "profile": self.p.name, "profile_match": match,
                 "capacity": self.p.capacity, "voltage": self.p.voltage}
@@ -66,6 +89,7 @@ class SpiNor:
         if not (self.status() & 0x02):
             raise DeviceError("SPI NOR write-enable did not latch (check WP#/voltage)")
     def read(self, offset=0, length=None):
+        _prepare_target(self.b, self.p.voltage)
         length = self.p.capacity - offset if length is None else length
         check_range(self.p.capacity, offset, length, "read")
         out = bytearray()
@@ -126,17 +150,18 @@ class SpiNor:
             check_image_size(image, self.p.capacity, offset)
         else:
             check_range(self.p.capacity, offset, len(image), "image")
-        if original is None and not blank_replacement:
-            raise SafetyError("no verified original supplied and blank_replacement "
-                              "not declared; refusing to erase")
+        original_sha = _verify_original(
+            self.b, self.read, self.p.capacity, original, blank_replacement, self.p.name)
         if preserve:
             if original is None:
                 raise SafetyError("preserve ranges require the original image")
             image = preserve_ranges(image, original, preserve)
         _require_confirm(self.p.name, image, confirm)
         identity = self.identify()
-        if identity["profile_match"] is False:
-            raise ProfileError(f"JEDEC {identity['jedec']} does not match profile {self.p.name}")
+        if identity["profile_match"] is not True:
+            raise ProfileError(
+                f"JEDEC {identity['jedec']} is not an exact, verified match for "
+                f"{self.p.name}; generic/manufacturer-only profiles cannot authorize programming")
 
         requested_end = offset + len(image)
         sector = self.p.sector_size
@@ -157,7 +182,7 @@ class SpiNor:
 
         log = {"device": self.p.name, "identity": identity, "offset": offset,
                "length": len(image), "image_sha256": sha256(image),
-               "original_sha256": sha256(original) if original else None,
+               "original_sha256": original_sha,
                "preserve": list(preserve), "erase_offset": erase_start,
                "erase_length": erase_length,
                "preserved_prefix_bytes": len(prefix),
@@ -207,6 +232,7 @@ class I2cEeprom:
         return bytes([mem_addr & 0xFF]) if self.p.address_bytes == 1 \
             else mem_addr.to_bytes(2, "big")
     def read(self, offset=0, length=None):
+        _prepare_target(self.b, self.p.voltage)
         length = self.p.capacity - offset if length is None else length
         check_range(self.p.capacity, offset, length, "read")
         out = bytearray()
@@ -230,11 +256,13 @@ class I2cEeprom:
                 time.sleep(0.001)
         raise DeviceError("I2C EEPROM ACK-poll timeout (write cycle / WP pin?)")
     def write(self, offset, image: bytes):
+        _prepare_target(self.b, self.p.voltage)
         check_range(self.p.capacity, offset, len(image), "write")
         pos = 0
         while pos < len(image):
             addr = offset + pos
-            n = min(self.p.page_size - (addr % self.p.page_size), len(image) - pos)
+            n = min(self.p.page_size - (addr % self.p.page_size),
+                    len(image) - pos, 128 - self.p.address_bytes)
             # ACK-poll first: a part still in its write cycle NACKs, and a
             # busy NACK must be retried, not treated as a hard failure.
             self._ack_poll(addr)
@@ -252,13 +280,13 @@ class I2cEeprom:
                  blank_replacement=False, preserve=()):
         check_image_size(image, self.p.capacity, offset,
                          allow_partial=(offset != 0 or len(image) != self.p.capacity))
-        if original is None and not blank_replacement:
-            raise SafetyError("no verified original and blank_replacement not declared")
+        original_sha = _verify_original(
+            self.b, self.read, self.p.capacity, original, blank_replacement, self.p.name)
         if preserve:
             image = preserve_ranges(image, original, preserve)
         _require_confirm(self.p.name, image, confirm)
         log = {"device": self.p.name, "offset": offset, "length": len(image),
-               "image_sha256": sha256(image), "steps": []}
+               "image_sha256": sha256(image), "original_sha256": original_sha, "steps": []}
         try:
             self.write(offset, image); log["steps"].append("write")
             readback = self.read(offset, len(image))
@@ -276,6 +304,7 @@ class SpiEeprom:
         self.ready_timeout = ready_timeout
         self.poll_interval = poll_interval
     def _xfer(self, write, read_len=0):
+        _prepare_target(self.b, self.p.voltage)
         out = self.b.spi_transfer(write, read_len, device="eeprom")
         if len(out) != read_len:
             raise TransportError("SPI EEPROM short read")
@@ -318,13 +347,13 @@ class SpiEeprom:
         check_range(self.p.capacity, offset, len(image), "image")
         if not image:
             raise ProfileError("empty SPI EEPROM image; refusing a no-op write")
-        if original is None and not blank_replacement:
-            raise SafetyError("no verified original and blank_replacement not declared")
+        original_sha = _verify_original(
+            self.b, self.read, self.p.capacity, original, blank_replacement, self.p.name)
         _require_confirm(self.p.name, image, confirm)
         self.write(offset, image)
         _compare(image, self.read(offset, len(image)), offset)
         return {"device": self.p.name, "result": "verified",
-                "image_sha256": sha256(image)}
+                "image_sha256": sha256(image), "original_sha256": original_sha}
 
 # ---------------------------------------------------------------- Microwire (93)
 class Microwire:
@@ -345,7 +374,11 @@ class Microwire:
         return self._instr("00", addr, data)
     def read_words(self, start=0, count=None):
         count = self.words - start if count is None else count
-        return [self.b.microwire_transfer(self._instr("10", start+i), self.word_bits)
+        _prepare_target(self.b, self.p.voltage)
+        mask = (1 << self.word_bits) - 1
+        # 93-series READ returns one dummy zero bit before the data word.
+        return [(self.b.microwire_transfer(
+                    self._instr("10", start+i), self.word_bits + 1) & mask)
                 for i in range(count)]
     def read(self, offset=0, length=None):
         data = b"".join(w.to_bytes(self.word_bits//8, "big") for w in self.read_words())
@@ -362,13 +395,16 @@ class Microwire:
         try:
             for addr, word in enumerate(words):
                 self.b.microwire_transfer(self._instr("01", addr, word))
+                wait_ready = getattr(self.b, "microwire_wait_ready", None)
+                if wait_ready is not None:
+                    wait_ready(20)
         finally:
             self.b.microwire_transfer(self._special("00"))      # EWDS
     def workflow(self, image, confirm=None, original=None, blank_replacement=False):
-        if original is None and not blank_replacement:
-            raise SafetyError("no verified original and blank_replacement not declared")
+        original_sha = _verify_original(
+            self.b, self.read, self.p.capacity, original, blank_replacement, self.p.name)
         _require_confirm(self.p.name, image, confirm)
         self.write_image(image)
         _compare(image, self.read(), 0)
         return {"device": self.p.name, "result": "verified",
-                "image_sha256": sha256(image)}
+                "image_sha256": sha256(image), "original_sha256": original_sha}
