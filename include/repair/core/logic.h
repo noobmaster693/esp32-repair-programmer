@@ -46,9 +46,10 @@ inline bool spiOpcodeIsDestructive(uint8_t op) {
 // serprog command map (flashrom protocol v1): bit cmd in byte cmd/8.
 inline void serprogCmdmap(uint8_t out[32]) {
   std::memset(out, 0, 32);
-  const uint8_t cmds[] = {0x00,0x01,0x02,0x03,0x04,0x05,0x07,0x08,0x09,0x0A,
-                          0x0B,0x0C,0x0D,0x0E,0x0F,0x10,0x11,0x12,0x13,0x14,
-                          0x15,0x17};
+  // SPI-only implementation. Do not advertise parallel port commands
+  // until they are connected to real adapter hardware and qualified.
+  const uint8_t cmds[] = {0x00,0x01,0x02,0x03,0x04,0x05,0x07,0x08,
+                          0x10,0x11,0x12,0x13,0x14,0x15,0x17};
   for (uint8_t c : cmds) out[c / 8] |= static_cast<uint8_t>(1u << (c % 8));
 }
 

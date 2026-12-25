@@ -16,6 +16,7 @@ Generic board-repair interface with protocol modules on top.
 1. USB serial command protocol v2 (`src/core/command_protocol.cpp`)
 2. Safety / GPIO ownership (`safety`, `gpio_manager`)
 3. Bus engines: SPI, I2C/SMBus, UART, Microwire, parallel expander
+   (separate experimental path; not exposed through serprog)
 4. Capture/timing (`capture`, host `capture.py` sequences)
 5. Device protocols: ITE DBGR, serprog
 6. PC application (`host/repair/`): profiles, models, operations, ITE

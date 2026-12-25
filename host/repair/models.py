@@ -138,24 +138,45 @@ class I2cEepromModel:
         return out
 
 class SpiEepromModel:
-    def __init__(self, capacity=32768, page_size=64, address_bytes=2, initial=None, faults=None):
+    def __init__(self, capacity=32768, page_size=64, address_bytes=2,
+                 initial=None, faults=None, write_busy_polls=3, stuck_busy=False):
         self.data = bytearray([0xFF])*capacity if initial is None else bytearray(initial)
         self.page_size, self.address_bytes = page_size, address_bytes
-        self.wel = False; self.faults = faults or Faults()
+        self.wel = False
+        self.faults = faults or Faults()
+        self.write_busy_polls = write_busy_polls
+        self.busy_polls = 0
+        self.stuck_busy = stuck_busy
     def spi_transfer(self, write, read_len):
-        self.faults.tick(); op = write[0]
-        if op == 0x06: self.wel = True; return b""
-        if op == 0x04: self.wel = False; return b""
-        if op == 0x05: return bytes([0x02 if self.wel else 0x00])*max(read_len,1)
-        addr = int.from_bytes(write[1:1+self.address_bytes], "big") % len(self.data)
+        self.faults.tick()
+        if not write:
+            return bytes([0xFF])*read_len
+        op = write[0]
+        if op == 0x05:
+            busy = self.stuck_busy or self.busy_polls > 0
+            if self.busy_polls > 0 and not self.stuck_busy:
+                self.busy_polls -= 1
+            status = (0x01 if busy else 0x00) | (0x02 if self.wel else 0x00)
+            return bytes([status])*max(read_len, 1)
+        if op == 0x06:
+            if not (self.stuck_busy or self.busy_polls > 0):
+                self.wel = True
+            return b""
+        if op == 0x04:
+            self.wel = False
+            return b""
         if op == 0x03:
+            addr = int.from_bytes(write[1:1+self.address_bytes], "big") % len(self.data)
             return bytes(self.data[(addr+i) % len(self.data)] for i in range(read_len))
-        if op == 0x02 and self.wel:
+        if op == 0x02 and self.wel and not (self.stuck_busy or self.busy_polls > 0):
+            addr = int.from_bytes(write[1:1+self.address_bytes], "big") % len(self.data)
             payload = write[1+self.address_bytes:]
             page_base = addr - (addr % self.page_size)
             for i, byte in enumerate(payload):
                 self.data[page_base + ((addr-page_base+i) % self.page_size)] = byte
-            self.wel = False; return b""
+            self.wel = False
+            self.busy_polls = self.write_busy_polls
+            return b""
         return b""
 
 class MicrowireModel:

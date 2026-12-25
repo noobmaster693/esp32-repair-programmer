@@ -19,8 +19,10 @@ Compatibility evidence: `docs/COMPATIBILITY.md` — read the basis column;
   decode, vendor-tool plans (ESP/STM32/SWD/AVR/flashrom, SPI NAND, eMMC, UFS).
 - **Implemented in firmware:** Hi-Z safe startup, destructive lock with
   expiring unlock, OE/target-power control, voltage sense, generic
-  SPI/I2C-SMBus/UART/GPIO, Microwire bit-bang, MCP23017 parallel adapter,
-  timestamped capture, ITE probe + gated raw DBGR register access, serprog.
+  SPI/I2C-SMBus/UART/GPIO, Microwire bit-bang, MCP23017 parallel adapter
+  (separate unqualified path), timestamped capture, ITE probe + gated raw
+  DBGR register access, and SPI-only serprog. Serprog parallel opcodes are
+  intentionally not advertised until real adapter I/O is implemented.
 - **Blocked on physical evidence:** NM-D562 UE1 connection/voltage, validated
   IT8227E-256 eFlash sequence, US70 measurements/repair, adapter PCB
   qualification, real-chip qualification. See `docs/PROGRESS.md` blockers.

@@ -77,14 +77,15 @@ class SpiNor:
     def erase_range(self, offset, length):
         check_range(self.p.capacity, offset, length, "erase")
         sector = self.p.sector_size
-        start = offset - (offset % sector)
-        end = offset + length
+        if offset % sector or length % sector:
+            raise ProfileError(
+                "SPI NOR erase_range requires sector-aligned offset and length; "
+                "use workflow() for unaligned image ranges so adjacent bytes are preserved")
         erased = []
-        addr = start
+        end = offset + length
+        addr = offset
         while addr < end:
-            # use 64K block erase when fully inside the requested span
-            if addr % self.p.block_size == 0 and addr + self.p.block_size <= end \
-               and offset <= addr:
+            if addr % self.p.block_size == 0 and addr + self.p.block_size <= end:
                 op, size = 0xD8, self.p.block_size
             else:
                 op, size = 0x20, sector
@@ -118,7 +119,9 @@ class SpiNor:
         return True
     def workflow(self, image, offset=0, confirm=None, original=None,
                  blank_replacement=False, preserve=(), full_image=True):
-        """Identify -> (verified original) -> erase -> blank -> program -> verify."""
+        """Program a range without damaging bytes in partially covered sectors."""
+        if not image:
+            raise ProfileError("empty SPI NOR image; refusing a no-op destructive workflow")
         if full_image:
             check_image_size(image, self.p.capacity, offset)
         else:
@@ -134,23 +137,47 @@ class SpiNor:
         identity = self.identify()
         if identity["profile_match"] is False:
             raise ProfileError(f"JEDEC {identity['jedec']} does not match profile {self.p.name}")
+
+        requested_end = offset + len(image)
+        sector = self.p.sector_size
+        erase_start = offset - (offset % sector)
+        erase_end = min(self.p.capacity, ((requested_end + sector - 1) // sector) * sector)
+        erase_length = erase_end - erase_start
+        if erase_length <= 0 or erase_length % sector:
+            raise ProfileError(
+                "SPI NOR capacity/range cannot be represented as complete erase sectors")
+
+        # Snapshot bytes outside the requested range but inside sectors that
+        # must be erased. Any read error aborts before the destructive step.
+        prefix = self.read(erase_start, offset - erase_start)
+        suffix = self.read(requested_end, erase_end - requested_end)
+        erase_image = prefix + image + suffix
+        if len(erase_image) != erase_length:
+            raise ProfileError("internal sector-preservation span mismatch")
+
         log = {"device": self.p.name, "identity": identity, "offset": offset,
                "length": len(image), "image_sha256": sha256(image),
                "original_sha256": sha256(original) if original else None,
-               "preserve": list(preserve), "steps": []}
+               "preserve": list(preserve), "erase_offset": erase_start,
+               "erase_length": erase_length,
+               "preserved_prefix_bytes": len(prefix),
+               "preserved_suffix_bytes": len(suffix), "steps": []}
         try:
-            log["erased"] = self.erase_range(offset, len(image)); log["steps"].append("erase")
-            self.blank_check(offset, len(image)); log["steps"].append("blank-check")
-            self.program(offset, image); log["steps"].append("program")
-            readback = self.read(offset, len(image))
-            _compare(image, readback, offset); log["steps"].append("verify")
+            log["erased"] = self.erase_range(erase_start, erase_length)
+            log["steps"].append("erase")
+            self.blank_check(erase_start, erase_length)
+            log["steps"].append("blank-check")
+            self.program(erase_start, erase_image)
+            log["steps"].append("program")
+            readback = self.read(erase_start, erase_length)
+            _compare(erase_image, readback, erase_start)
+            log["steps"].append("verify")
             log["readback_sha256"] = sha256(readback)
             log["result"] = "verified"
         except Exception as exc:
             log["result"] = f"failed: {exc}"
-            # Interruption rule: inspect actual contents before any retry.
             try:
-                now = self.read(offset, min(len(image), 4096))
+                now = self.read(erase_start, min(erase_length, 4096))
                 log["post_failure_inspection_sha256_prefix"] = sha256(now)
             except Exception as insp:
                 log["post_failure_inspection"] = f"unavailable: {insp}"
@@ -244,13 +271,27 @@ class I2cEeprom:
 
 # ---------------------------------------------------------------- SPI EEPROM (25)
 class SpiEeprom:
-    def __init__(self, backend, profile):
+    def __init__(self, backend, profile, ready_timeout=1.0, poll_interval=0.001):
         self.b, self.p = backend, profile
+        self.ready_timeout = ready_timeout
+        self.poll_interval = poll_interval
     def _xfer(self, write, read_len=0):
         out = self.b.spi_transfer(write, read_len, device="eeprom")
         if len(out) != read_len:
             raise TransportError("SPI EEPROM short read")
         return out
+    def wait_ready(self, timeout=None, poll=None):
+        """Wait for WIP to clear or fail explicitly instead of silently continuing."""
+        timeout = self.ready_timeout if timeout is None else timeout
+        poll = self.poll_interval if poll is None else poll
+        deadline = time.monotonic() + timeout
+        while True:
+            status = self._xfer(bytes([0x05]), 1)[0]
+            if not (status & 0x01):
+                return status
+            if time.monotonic() >= deadline:
+                raise DeviceError("SPI EEPROM WIP timeout")
+            time.sleep(poll)
     def read(self, offset=0, length=None):
         length = self.p.capacity - offset if length is None else length
         check_range(self.p.capacity, offset, length, "read")
@@ -261,18 +302,22 @@ class SpiEeprom:
         return bytes(out)
     def write(self, offset, image):
         check_range(self.p.capacity, offset, len(image), "write")
+        self.wait_ready()
         pos = 0
         while pos < len(image):
             addr = offset + pos
             n = min(self.p.page_size - (addr % self.p.page_size), len(image) - pos)
             self._xfer(bytes([0x06]))
+            if not (self._xfer(bytes([0x05]), 1)[0] & 0x02):
+                raise DeviceError("SPI EEPROM write-enable did not latch")
             self._xfer(bytes([0x02]) + addr.to_bytes(self.p.address_bytes, "big")
                        + image[pos:pos+n])
-            for _ in range(1000):
-                if not (self._xfer(bytes([0x05]), 1)[0] & 0x01):
-                    break
+            self.wait_ready()
             pos += n
     def workflow(self, image, offset=0, confirm=None, original=None, blank_replacement=False):
+        check_range(self.p.capacity, offset, len(image), "image")
+        if not image:
+            raise ProfileError("empty SPI EEPROM image; refusing a no-op write")
         if original is None and not blank_replacement:
             raise SafetyError("no verified original and blank_replacement not declared")
         _require_confirm(self.p.name, image, confirm)

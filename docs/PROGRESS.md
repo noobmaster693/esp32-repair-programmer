@@ -21,7 +21,7 @@ Evidence command: `python tools/verify.py` (offline). See `docs/VERIFICATION.md`
 | 25-series SPI EEPROM | simulated | `SpiEeprom` + model |
 | 93-series Microwire (x8/x16) | simulated | `Microwire` + model + firmware `mw xfer` bit-bang |
 | Generic SPI, I2C/SMBus, target UART RX/TX | implemented | Firmware `spi/i2c/uart` commands; host serial backend |
-| Parallel I/O adapter | implemented | Firmware `par read/write` via MCP23017 expander; serprog parallel ops; adapter unqualified |
+| Parallel I/O adapter | implemented (unqualified); serprog parallel blocked | Separate firmware `par read/write` path uses MCP23017; adapter is unqualified. Serprog advertises SPI only until its parallel commands drive and verify real adapter I/O |
 | serprog / flashrom SPI workflow | simulated | `host/repair/serprog.py` + firmware `src/core/serprog.cpp`, same opcode table; flashrom plan in `external.py` |
 
 ## Vertyanov-style Lenovo EC (UE1 IT8227E-256, NM-D562)
@@ -100,3 +100,15 @@ see VERIFICATION.md for what was actually run in each environment.
   where Espressif QEMU is already set up.
 - No physical ESP32, Lenovo board, US70, adapter, or real chip was available
   in this environment; all such items remain blockers above, not results.
+
+
+## Follow-up safety fixes (2026-12-25)
+- SPI NOR unaligned range programming snapshots the untouched prefix/suffix
+  of affected erase sectors, erases complete sectors, restores untouched bytes,
+  and verifies the entire expanded span. The low-level erase API rejects
+  unaligned requests rather than silently erasing adjacent data.
+- SPI EEPROM writes verify WEL, wait for WIP to clear with a finite timeout,
+  and fail explicitly on timeout. The simulator models WIP busy polls and a
+  stuck-busy fault; regression tests cover both.
+- Serprog advertises and accepts SPI only. Parallel read/write/execute opcodes
+  are no longer advertised or accepted until actual adapter I/O exists.
