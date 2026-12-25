@@ -98,7 +98,7 @@ def build_report(linux=None, meter=None, captures=None, slot="",
 def parse_linux_snapshot(lspci: str, lsblk: str = "", nvme_list: str = "",
                          dmesg: str = "") -> dict:
     """Parse recorded command output (injectable; tests use fixtures)."""
-    target_match = bool(re.search(r"Silicon Power\\s+US70|PS5016[- ]?E16",
+    target_match = bool(re.search(r"Silicon Power\s+US70|PS5016[- ]?E16",
                                   " ".join((lspci, lsblk, nvme_list)), re.I))
     endpoint = bool(re.search(r"Non-Volatile memory controller|NVMe|Phison|PS5016",
                               lspci, re.I))
