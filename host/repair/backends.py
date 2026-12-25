@@ -93,6 +93,11 @@ class SerialBackend:
         self._target_power_enabled = False
         self._voltage = None
         self._requested_voltage = None
+        # Keep partial serial lines across reads. Once a response times out,
+        # the protocol has no request IDs, so this connection cannot be safely
+        # resynchronized; require reconnect rather than consuming a late reply.
+        self._rx_buffer = bytearray()
+        self._desynced = False
     def _ensure_session(self, voltage=None):
         import time
         if voltage is not None and voltage not in (1.8, 3.3):
@@ -153,19 +158,27 @@ class SerialBackend:
         self._ensure_session(voltage)
     def command(self, text: str, timeout=None):
         import time
-        self.ser.reset_input_buffer()
+        if self._desynced:
+            raise TransportError("serial protocol is desynchronized after a timeout; reconnect before issuing another command")
         self.ser.write((text + "\n").encode("ascii")); self.ser.flush()
         deadline = time.monotonic() + (timeout or self.timeout)
         lines = []
         while time.monotonic() < deadline:
             raw = self.ser.readline()
-            if not raw:
-                continue
-            line = raw.decode("utf-8", errors="replace").rstrip("\r\n")
-            lines.append(line)
-            if line.strip() == "END":
-                break
-        return parse_response(lines)
+            if raw:
+                self._rx_buffer.extend(raw)
+                if len(self._rx_buffer) > 4096:
+                    self._desynced = True
+                    raise TransportError("serial response line buffer exceeded 4096 bytes; reconnect required")
+                while b"\n" in self._rx_buffer:
+                    raw_line, _, remainder = self._rx_buffer.partition(b"\n")
+                    self._rx_buffer = bytearray(remainder)
+                    line = raw_line.decode("utf-8", errors="replace").rstrip("\r")
+                    lines.append(line)
+                    if line.strip() == "END":
+                        return parse_response(lines)
+        self._desynced = True
+        raise TransportError(f"serial response timed out waiting for END ({text!r}); reconnect required to avoid accepting a late response")
     def spi_transfer(self, write, read_len=0, device="nor"):
         self._ensure_session()
         _, payload = self.command(f"spi xfer {write.hex() or '-'} {read_len}")
