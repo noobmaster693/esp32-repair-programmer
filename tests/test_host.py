@@ -1,7 +1,7 @@
 import os, sys, unittest
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "host"))
 from repair import profiles, models, us70, external, capture
-from repair.backends import SimulatedBackend, parse_response
+from repair.backends import SimulatedBackend, SerialBackend, parse_response
 from repair.errors import DeviceError, SafetyError, TransportError, VerifyError, ProfileError
 from repair.images import diff_ranges, parse_intel_hex, parse_edid, sha256
 from repair.operations import SpiNor, I2cEeprom, SpiEeprom, Microwire, confirm_token
