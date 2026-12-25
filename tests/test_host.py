@@ -407,10 +407,10 @@ class TestUs70(unittest.TestCase):
         self.assertTrue(any("US70" in m for m in report.missing_evidence))
         self.assertTrue(any("unresolved" in m for m in confirmed.missing_evidence))
     def test_rail_capture_analysis(self):
-        events = us70.import_capture_csv(
-            "timestamp_us,channel,value\n0,3v3_in,3.3\n100,3v3_in,3.3\n"
-            "200,vcc_core,0.9\n300,vcc_core,0.4\n400,vcc_core,0.3\n"
-            "500,vcc_core,0.2\n0,PERST#,0\n1000,PERST#,0\n")
+        fixture = os.path.join(os.path.dirname(__file__), "..", "fixtures",
+                               "us70", "rail-collapse.csv")
+        with open(fixture, encoding="utf-8") as fh:
+            events = us70.import_capture_csv(fh.read(), source="fixture")
         findings = {f["rail"]: f["finding"] for f in us70.analyse_rail_capture(events)}
         self.assertEqual(findings["3v3_in"], "present")
         self.assertEqual(findings["vcc_core"], "collapsing")
