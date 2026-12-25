@@ -166,6 +166,8 @@ class TestSerprogAndProtocol(unittest.TestCase):
         client.sync(); self.assertEqual(client.iface(), 1)
         self.assertEqual(client.spi_op(bytes([0x9F]), 3), bytes([0xEF,0x40,0x18]))
         self.assertEqual(device.feed(bytes([0x05])), bytes([ACK, 0x08]))
+        self.assertEqual(device.feed(bytes([0x12, 0x08])), bytes([ACK]))
+        self.assertEqual(device.feed(bytes([0x12, 0x09])), bytes([NAK]))
         advertised = device.feed(bytes([0x02]))
         self.assertEqual(advertised[0], ACK)
         command_map = advertised[1:]
