@@ -10,6 +10,7 @@ bool g_unlocked = false;
 uint32_t g_unlockDeadline = 0;
 bool g_oe = false;
 bool g_power = false;
+bool g_voltage18 = true;
 void driveControl(gpio_num_t pin, bool on) {
   gpio_set_direction(pin, GPIO_MODE_OUTPUT);
   gpio_set_level(pin, on ? 1 : 0);
@@ -22,13 +23,29 @@ bool unlock(const char* phrase) {
   g_unlockDeadline = millis() + kUnlockTimeoutMs;
   return true;
 }
-void lock() { g_unlocked = false; }
+void lock() {
+  g_unlocked = false;
+  g_oe = false; driveControl(board::kOutputEnable, false);
+  g_power = false; driveControl(board::kTargetPower, false);
+  g_voltage18 = true;
+  driveControl(board::kVoltageSelect, false);  // safe default: 1.8 V
+  gpio_manager::initializeSafeState();
+}
 bool destructiveUnlocked() {
-  if (g_unlocked && static_cast<int32_t>(millis() - g_unlockDeadline) > 0) {
-    g_unlocked = false;
-  }
+  if (g_unlocked && static_cast<int32_t>(millis() - g_unlockDeadline) >= 0)
+    lock();
   return g_unlocked;
 }
+bool refreshUnlock() {
+  if (!destructiveUnlocked()) return false;
+  g_unlockDeadline = millis() + kUnlockTimeoutMs;
+  return true;
+}
+void setVoltageSelect18(bool is18V) {
+  g_voltage18 = is18V;
+  driveControl(board::kVoltageSelect, is18V ? 0 : 1);
+}
+bool voltageSelect18() { return g_voltage18; }
 void setOutputEnable(bool on) { g_oe = on; driveControl(board::kOutputEnable, on); }
 bool outputEnable() { return g_oe; }
 void setTargetPower(bool on) { g_power = on; driveControl(board::kTargetPower, on); }
@@ -38,5 +55,7 @@ void enterSafeState() {
   setOutputEnable(false);
   setTargetPower(false);
   gpio_manager::initializeSafeState();
+  g_voltage18 = true;
+  driveControl(board::kVoltageSelect, false);
 }
 }  // namespace repair::safety
