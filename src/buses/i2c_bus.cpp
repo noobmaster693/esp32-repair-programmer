@@ -26,7 +26,7 @@ bool write(uint8_t addr, const uint8_t* data, size_t len, uint8_t& wireError) {
   if (len > 128) { wireError = 0xFD; return false; }
   Wire.beginTransmission(addr);
   if (len && Wire.write(data, len) != len) {
-    Wire.endTransmission(true);
+    Wire.end();  // abort; never transmit a truncated EEPROM page
     wireError = 0xFD; return false;
   }
   wireError = Wire.endTransmission(true);
@@ -48,7 +48,7 @@ bool writeRead(uint8_t addr, const uint8_t* w, size_t wlen,
   if (wlen > 128) { wireError = 0xFD; return false; }
   Wire.beginTransmission(addr);
   if (wlen && Wire.write(w, wlen) != wlen) {
-    Wire.endTransmission(true);
+    Wire.end();  // abort; never transmit a truncated register/address phase
     wireError = 0xFD; return false;
   }
   wireError = Wire.endTransmission(false);   // repeated start
