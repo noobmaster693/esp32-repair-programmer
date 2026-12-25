@@ -316,10 +316,12 @@ class TestSerprogAndProtocol(unittest.TestCase):
         advertised = device.feed(bytes([0x02]))
         self.assertEqual(advertised[0], ACK)
         command_map = advertised[1:]
-        self.assertTrue(command_map[0x16 // 8] & (1 << (0x16 % 8)))
         for unsupported in range(0x09, 0x10):
             self.assertFalse(command_map[unsupported // 8] & (1 << (unsupported % 8)))
         self.assertEqual(device.feed(bytes([0x09])), bytes([NAK]))
+        for unsupported in (0x07, 0x08, 0x0E, 0x11, 0x16):
+            self.assertFalse(command_map[unsupported // 8] & (1 << (unsupported % 8)))
+        self.assertEqual(device.feed(bytes([0x04])), bytes([ACK, 0x00, 0x01]))
         # unknown command NAKs; oversize SPI op NAKs without desync
         self.assertEqual(device.feed(bytes([0x7F])), bytes([NAK]))
         resp = device.feed(bytes([0x13]) + (9999).to_bytes(3,"little")
@@ -331,11 +333,6 @@ class TestSerprogAndProtocol(unittest.TestCase):
         self.assertEqual(device.feed(header + bytes(200)), b"")
         self.assertEqual(device.feed(bytes(400)), bytes([NAK]))
         self.assertEqual(device.feed(bytes([0x00])), bytes([ACK]))
-        # S_DELAY is bounded and accepts fragmented command frames.
-        self.assertEqual(device.feed(bytes([0x16, 10, 0])), b"")
-        self.assertEqual(device.feed(bytes([0, 0])), bytes([ACK]))
-        self.assertEqual(device.feed(bytes([0x16]) + (100001).to_bytes(4, "little")),
-                         bytes([NAK]))
     def test_serial_backend_preserves_partial_lines_and_poison_timeout(self):
         class PartialSerial(FakeSerial):
             def __init__(self):
