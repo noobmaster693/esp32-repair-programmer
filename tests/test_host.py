@@ -193,22 +193,25 @@ class TestUs70(unittest.TestCase):
     def test_classification_states(self):
         cases = [
             ("", "", "", "", "no_pcie_endpoint"),
-            ("01:00.0 Non-Volatile memory controller: Phison", "", "", "",
+            ("01:00.0 Non-Volatile memory controller: Phison PS5016-E16", "", "", "",
              "pcie_without_nvme_controller"),
-            ("Non-Volatile memory controller", "", "/dev/nvme0", "",
+            ("Non-Volatile memory controller: Phison PS5016-E16", "", "/dev/nvme0", "",
              "controller_without_namespace"),
-            ("Non-Volatile memory controller", "nvme0n1 1.9TB",
+            ("Non-Volatile memory controller: Phison PS5016-E16", "nvme0n1 1.9TB",
              "/dev/nvme0n1 2.0 TB", "nvme0n1: I/O error",
              "namespace_with_read_errors"),
         ]
         for lspci, lsblk, nvme, dmesg, expected in cases:
             linux = us70.parse_linux_snapshot(lspci, lsblk, nvme, dmesg)
-            self.assertEqual(us70.classify(linux), expected, linux)
+            self.assertEqual(us70.classify(linux, target_confirmed=True), expected, linux)
     def test_report_keeps_missing_evidence(self):
         report = us70.build_report(linux={"pcie_endpoint": False})
-        self.assertEqual(report.classification, "no_pcie_endpoint")
+        self.assertEqual(report.classification, "insufficient_evidence")
+        confirmed = us70.build_report(linux={"pcie_endpoint": False}, target_confirmed=True)
+        self.assertEqual(confirmed.classification, "no_pcie_endpoint")
         self.assertTrue(any("resistance" in m for m in report.missing_evidence))
-        self.assertTrue(any("unresolved" in m for m in report.missing_evidence))
+        self.assertTrue(any("US70" in m for m in report.missing_evidence))
+        self.assertTrue(any("unresolved" in m for m in confirmed.missing_evidence))
     def test_rail_capture_analysis(self):
         events = us70.import_capture_csv(
             "timestamp_us,channel,value\n0,3v3_in,3.3\n100,3v3_in,3.3\n"
