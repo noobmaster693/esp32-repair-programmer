@@ -30,12 +30,15 @@ class Us70Report:
     def to_json(self): return json.dumps(self.to_dict(), indent=2)
 
 def classify(linux: dict, target_confirmed=False) -> str:
-    if not linux or not (target_confirmed or linux.get("target_match")):
-        return "insufficient_evidence"
-    if "pcie_endpoint" not in linux:
+    if not linux or "pcie_endpoint" not in linux:
         return "insufficient_evidence"
     if not linux.get("pcie_endpoint"):
-        return "no_pcie_endpoint"
+        return "no_pcie_endpoint" if (target_confirmed or linux.get("target_match")) else "insufficient_evidence"
+    # A generic NVMe endpoint is not evidence that the observed device is a
+    # US70. An explicit human confirmation is only sufficient when the target
+    # is absent; present endpoints must positively identify as US70 / PS5016-E16.
+    if not linux.get("target_match"):
+        return "insufficient_evidence"
     if not linux.get("nvme_controller"):
         return "pcie_without_nvme_controller"
     if not linux.get("namespace"):
@@ -83,7 +86,9 @@ def build_report(linux=None, meter=None, captures=None, slot="",
         report.missing_evidence.append("unpowered 3.3V input-to-ground resistance")
     if "rail_measurements" not in report.meter:
         report.missing_evidence.append("input and local regulator rail measurements")
-    if not (report.target_confirmed or report.linux.get("target_match")):
+    if (report.linux.get("pcie_endpoint") and not report.linux.get("target_match")) or (
+            not report.linux.get("pcie_endpoint") and
+            not (report.target_confirmed or report.linux.get("target_match"))):
         report.missing_evidence.append(
             "positive identification of the Silicon Power US70 / PS5016-E16 target in the selected slot")
     if not report.captures:
