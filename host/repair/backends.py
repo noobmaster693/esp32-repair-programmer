@@ -24,6 +24,11 @@ class SimulatedBackend:
         self.uart_rx_queue = bytearray()
         self.gpio = {}
         self.closed = False
+    def prepare_target(self, voltage):
+        # Models have no electrical controls, but implement the same workflow
+        # hook as the physical serial backend.
+        if voltage not in (1.8, 3.3):
+            raise DeviceError(f"unsupported target voltage {voltage}")
     # SPI is shared: NOR model takes precedence unless caller selects EEPROM.
     def spi_transfer(self, write: bytes, read_len: int = 0, device: str = "nor") -> bytes:
         model = self.spi_eeprom if device == "eeprom" else self.spi_nor
@@ -40,6 +45,10 @@ class SimulatedBackend:
         if self.microwire is None:
             raise DeviceError("simulated backend: no Microwire model attached")
         return self.microwire.transfer(bits, read_bits)
+    def microwire_wait_ready(self, timeout_ms=20):
+        if self.microwire is None:
+            raise DeviceError("simulated backend: no Microwire model attached")
+        self.microwire.wait_ready(timeout_ms)
     def cleanup(self):
         self.closed = True
 
@@ -77,6 +86,30 @@ class SerialBackend:
             serial_factory = serial.Serial
         self.ser = serial_factory(port, baud, timeout=0.1)
         self.timeout = timeout
+        self._unlocked_at = 0.0
+        self._oe_enabled = False
+        self._voltage = None
+    def _ensure_session(self, voltage=None):
+        import time
+        if voltage is not None and voltage not in (1.8, 3.3):
+            raise DeviceError(f"unsupported target voltage {voltage}")
+        now = time.monotonic()
+        if not self._unlocked_at or now - self._unlocked_at >= 60.0:
+            self.command("unlock I-UNDERSTAND-DESTRUCTIVE")
+            self._unlocked_at = now
+            # Unlock expiry de-energizes the adapter; reassert OE after renewal.
+            self._oe_enabled = False
+        if voltage is not None and voltage != self._voltage:
+            if self._oe_enabled:
+                self.command("oe off")
+                self._oe_enabled = False
+            self.command(f"voltage {voltage:.1f}")
+            self._voltage = voltage
+        if not self._oe_enabled:
+            self.command("oe on")
+            self._oe_enabled = True
+    def prepare_target(self, voltage):
+        self._ensure_session(voltage)
     def command(self, text: str, timeout=None):
         import time
         self.ser.reset_input_buffer()
@@ -93,22 +126,32 @@ class SerialBackend:
                 break
         return parse_response(lines)
     def spi_transfer(self, write, read_len=0, device="nor"):
+        self._ensure_session()
         _, payload = self.command(f"spi xfer {write.hex() or '-'} {read_len}")
         if len(payload) != read_len:
             raise TransportError(f"SPI short read: wanted {read_len}, got {len(payload)}")
         return payload
     def i2c_write(self, addr, data):
+        self._ensure_session()
         self.command(f"i2c write {addr} {data.hex() or '-'}")
     def i2c_read(self, addr, length):
+        self._ensure_session()
         _, payload = self.command(f"i2c read {addr} {length}")
         if len(payload) != length:
             raise TransportError(f"I2C short read: wanted {length}, got {len(payload)}")
         return payload
     def microwire_transfer(self, bits, read_bits=0):
+        self._ensure_session()
         data, _ = self.command(f"mw xfer {bits} {read_bits}")
         return int(data.get("value", "0"), 0)
+    def microwire_wait_ready(self, timeout_ms=20):
+        self._ensure_session()
+        self.command(f"mw ready {timeout_ms}")
     def unlock(self, phrase="I-UNDERSTAND-DESTRUCTIVE"):
-        return self.command(f"unlock {phrase}")
+        result = self.command(f"unlock {phrase}")
+        self._unlocked_at = __import__("time").monotonic()
+        self._oe_enabled = False
+        return result
     def lock(self):
         return self.command("lock")
     def cleanup(self):
