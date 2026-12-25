@@ -28,6 +28,9 @@ void nak() { Serial.write(kNak); }
 void run(unsigned long idleTimeoutMs) {
   unsigned long deadline = millis() + idleTimeoutMs;
   while (static_cast<long>(millis() - deadline) < 0) {
+    // A binary flashrom session cannot send the text unlock command again.
+    // Renew while the session is alive; expiry/lock de-energizes the adapter.
+    if (!safety::refreshUnlock() || !safety::outputEnable()) break;
     if (!Serial.available()) { delay(1); continue; }
     deadline = millis() + idleTimeoutMs;
     uint8_t cmd = static_cast<uint8_t>(Serial.read());
@@ -65,6 +68,9 @@ void run(unsigned long idleTimeoutMs) {
           nak(); break;
         }
         if (slen && !readExact(buf, slen, deadline)) break;
+        if (!safety::destructiveUnlocked() || !safety::outputEnable()) {
+          nak(); break;
+        }
         if (slen && logic::spiOpcodeIsDestructive(buf[0]) &&
             !safety::destructiveUnlocked()) { nak(); break; }
         uint8_t out[512];
