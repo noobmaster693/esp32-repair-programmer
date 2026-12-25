@@ -141,7 +141,16 @@ class SpiNor:
             raise VerifyError(f"blank check failed at 0x{offset+bad:X}: 0x{data[bad]:02X}",
                               offset=offset+bad)
         return True
-    def workflow(self, image, offset=0, confirm=None, original=None,
+    def workflow(self, *args, **kwargs):
+        # Always restore the adapter to locked/OE-off/power-off, including
+        # failures during identity checks, backup verification or confirmation.
+        try:
+            return self._workflow_impl(*args, **kwargs)
+        finally:
+            try: self.b.cleanup()
+            except Exception: pass
+
+    def _workflow_impl(self, image, offset=0, confirm=None, original=None,
                  blank_replacement=False, preserve=(), full_image=True):
         """Program a range without damaging bytes in partially covered sectors."""
         if not image:
@@ -276,7 +285,16 @@ class I2cEeprom:
                     time.sleep(0.001)
             self._ack_poll(addr)
             pos += n
-    def workflow(self, image, offset=0, confirm=None, original=None,
+    def workflow(self, *args, **kwargs):
+        # Always restore the adapter to locked/OE-off/power-off, including
+        # failures during identity checks, backup verification or confirmation.
+        try:
+            return self._workflow_impl(*args, **kwargs)
+        finally:
+            try: self.b.cleanup()
+            except Exception: pass
+
+    def _workflow_impl(self, image, offset=0, confirm=None, original=None,
                  blank_replacement=False, preserve=()):
         check_image_size(image, self.p.capacity, offset,
                          allow_partial=(offset != 0 or len(image) != self.p.capacity))
@@ -345,7 +363,16 @@ class SpiEeprom:
                        + image[pos:pos+n])
             self.wait_ready()
             pos += n
-    def workflow(self, image, offset=0, confirm=None, original=None, blank_replacement=False):
+    def workflow(self, *args, **kwargs):
+        # Always restore the adapter to locked/OE-off/power-off, including
+        # failures during identity checks, backup verification or confirmation.
+        try:
+            return self._workflow_impl(*args, **kwargs)
+        finally:
+            try: self.b.cleanup()
+            except Exception: pass
+
+    def _workflow_impl(self, image, offset=0, confirm=None, original=None, blank_replacement=False):
         check_range(self.p.capacity, offset, len(image), "image")
         if not image:
             raise ProfileError("empty SPI EEPROM image; refusing a no-op write")
@@ -406,7 +433,16 @@ class Microwire:
                     wait_ready(20)
         finally:
             self.b.microwire_transfer(self._special("00"))      # EWDS
-    def workflow(self, image, confirm=None, original=None, blank_replacement=False):
+    def workflow(self, *args, **kwargs):
+        # Always restore the adapter to locked/OE-off/power-off, including
+        # failures during identity checks, backup verification or confirmation.
+        try:
+            return self._workflow_impl(*args, **kwargs)
+        finally:
+            try: self.b.cleanup()
+            except Exception: pass
+
+    def _workflow_impl(self, image, confirm=None, original=None, blank_replacement=False):
         if len(image) != self.p.capacity:
             raise ProfileError(f"Microwire image {len(image)} != capacity {self.p.capacity}")
         original_sha = _verify_original(
