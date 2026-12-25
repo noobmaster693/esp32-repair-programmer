@@ -32,15 +32,21 @@ inline int decodeHex(const char* text, uint8_t* out, size_t maxOut) {
   return static_cast<int>(len / 2);
 }
 
-// SPI NOR / EEPROM opcodes that must never run while locked.
-inline bool spiOpcodeIsDestructive(uint8_t op) {
+// Fail-closed SPI policy: only explicitly known read/status/identity
+// instructions may pass while locked. Every unknown opcode (including
+// 4-byte program/erase, status writes, security registers, AAI and EWSR)
+// is treated as destructive.
+inline bool spiOpcodeIsSafeReadOnly(uint8_t op) {
   switch (op) {
-    case 0x01: case 0x02: case 0x06: case 0x20: case 0x52:
-    case 0x60: case 0xC7: case 0xD8: case 0x32: case 0x38:
+    case 0x03: case 0x0B: case 0x05: case 0x35:
+    case 0x9F: case 0x90: case 0x5A: case 0xAB:
       return true;
     default:
       return false;
   }
+}
+inline bool spiOpcodeIsDestructive(uint8_t op) {
+  return !spiOpcodeIsSafeReadOnly(op);
 }
 
 // serprog command map (flashrom protocol v1): bit cmd in byte cmd/8.
