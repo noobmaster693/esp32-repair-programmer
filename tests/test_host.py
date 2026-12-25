@@ -325,6 +325,30 @@ class TestSerprogAndProtocol(unittest.TestCase):
                            + (0).to_bytes(3,"little") + bytes(9999))
         self.assertEqual(resp, bytes([NAK]))
         self.assertEqual(device.feed(bytes([0x00])), bytes([ACK]))
+    def test_serial_backend_preserves_partial_lines_and_poison_timeout(self):
+        class PartialSerial(FakeSerial):
+            def __init__(self):
+                super().__init__()
+                self.chunks = []
+            def readline(self):
+                return self.chunks.pop(0) if self.chunks else b""
+            def write(self, data):
+                self.chunks.extend([b"OK sta", b"tus\r", b"\nDATA value=1\n", b"END\n"])
+                return len(data)
+        fake = PartialSerial()
+        backend = SerialBackend("TEST", serial_factory=lambda *a, **k: fake)
+        data, _ = backend.command("status")
+        self.assertEqual(data["value"], "1")
+
+        class TimeoutSerial(FakeSerial):
+            def readline(self): return b""
+        timed_out = SerialBackend("TEST", serial_factory=lambda *a, **k: TimeoutSerial())
+        timed_out.timeout = 0.001
+        with self.assertRaises(TransportError):
+            timed_out.command("status")
+        with self.assertRaisesRegex(TransportError, "reconnect"):
+            timed_out.command("status")
+
     def test_err_end_is_error(self):
         # Known baseline bug: ERR followed by END must not be success.
         with self.assertRaises(DeviceError):
@@ -405,8 +429,12 @@ class TestCaptureAndExternal(unittest.TestCase):
         self.assertIn("serprog", external.flashrom_serprog_plan("COM5","fw.bin").shell())
         layout = external.nand_layout(external.SPI_NAND["W25N01GV"], bad_blocks=[3])
         self.assertEqual(layout["bad_blocks"], [3])
-        with self.assertRaises(SafetyError):
-            external.emmc_plan("rpmb", b"\x00", operation="restore")
+        for operation in ("backup", "restore", "erase"):
+            with self.assertRaises(SafetyError):
+                external.emmc_plan("rpmb", b"\x00", operation=operation)
+        self.assertEqual(external.emmc_plan("rpmb", b"", operation="info")["partition"], "rpmb")
+        with self.assertRaises(ProfileError):
+            external.emmc_plan("user", b"\x00", operation="sanitize")
         self.assertEqual(external.emmc_plan("boot0", b"\x00")["partition"], "boot0")
     def test_images(self):
         self.assertEqual(diff_ranges(b"aaaa", b"aaba"), [(2,1)])
