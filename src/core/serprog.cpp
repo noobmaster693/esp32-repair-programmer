@@ -64,7 +64,7 @@ void run(unsigned long idleTimeoutMs) {
                    uint32_t us = buf[0] | (buf[1] << 8) | (buf[2] << 16) |
                                  (static_cast<uint32_t>(buf[3]) << 24);
                    if (us > 100000) { nak(); break; }
-                   if (us) delayMicroseconds(us);
+                   if (us) { delay(us / 1000); delayMicroseconds(us % 1000); }
                    ack();
                  } break;
       case 0x13: {  // O_SPIOP
