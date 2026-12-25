@@ -324,7 +324,17 @@ class TestSerprogAndProtocol(unittest.TestCase):
         resp = device.feed(bytes([0x13]) + (9999).to_bytes(3,"little")
                            + (0).to_bytes(3,"little") + bytes(9999))
         self.assertEqual(resp, bytes([NAK]))
+        # Oversized operations are NAKed only after the announced write
+        # payload has been consumed, so the following command stays aligned.
+        header = bytes([0x13]) + (600).to_bytes(3, "little") + (0).to_bytes(3, "little")
+        self.assertEqual(device.feed(header + bytes(200)), b"")
+        self.assertEqual(device.feed(bytes(400)), bytes([NAK]))
         self.assertEqual(device.feed(bytes([0x00])), bytes([ACK]))
+        # S_DELAY is bounded and accepts fragmented command frames.
+        self.assertEqual(device.feed(bytes([0x16, 10, 0])), b"")
+        self.assertEqual(device.feed(bytes([0, 0])), bytes([ACK]))
+        self.assertEqual(device.feed(bytes([0x16]) + (100001).to_bytes(4, "little")),
+                         bytes([NAK]))
     def test_serial_backend_preserves_partial_lines_and_poison_timeout(self):
         class PartialSerial(FakeSerial):
             def __init__(self):
