@@ -41,7 +41,7 @@ def _verify_original(backend, read_fn, capacity, original, blank_replacement, la
         raise SafetyError(f"{label} requires a verified full-device original or explicit blank replacement")
     current = read_fn(0, capacity)
     if any(b != 0xFF for b in current):
-        raise SafetyError(f"{label} replacement is not blank; refusing destructive operation")
+        raise VerifyError(f"{label} blank-replacement check failed; target is not erased")
     return None
 
 def _compare(expected: bytes, actual: bytes, base=0):
@@ -283,6 +283,8 @@ class I2cEeprom:
         original_sha = _verify_original(
             self.b, self.read, self.p.capacity, original, blank_replacement, self.p.name)
         if preserve:
+            if original is None:
+                raise SafetyError("preserve ranges require a verified original image")
             image = preserve_ranges(image, original, preserve)
         _require_confirm(self.p.name, image, confirm)
         log = {"device": self.p.name, "offset": offset, "length": len(image),
