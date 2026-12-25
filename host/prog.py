@@ -98,6 +98,8 @@ def main(argv=None) -> int:
     parser.add_argument("--port", help="Serial port, e.g. COM5 or /dev/ttyUSB0")
     parser.add_argument("--voltage", type=float, choices=(1.8, 3.3),
                         help="measured target I/O voltage; required for ite-probe")
+    parser.add_argument("--power-target", action="store_true",
+                        help="explicitly enable the adapter's current-limited target supply")
     sub = parser.add_subparsers(dest="action", required=True)
     sub.add_parser("ports"); sub.add_parser("status"); sub.add_parser("version")
     sub.add_parser("ite-probe"); sub.add_parser("profiles")
@@ -172,7 +174,8 @@ def main(argv=None) -> int:
         command = {"status": "status", "version": "version",
                    "ite-probe": "ite probe",
                    "raw": getattr(args, "command", "")}[args.action]
-        backend = SerialBackend(args.port, timeout=5.0 if args.action == "ite-probe" else 3.0)
+        backend = SerialBackend(args.port, timeout=5.0 if args.action == "ite-probe" else 3.0,
+                                power_target=args.power_target)
         try:
             if args.action == "ite-probe":
                 if args.voltage is None:
