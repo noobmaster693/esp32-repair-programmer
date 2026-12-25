@@ -115,16 +115,16 @@ def parse_linux_snapshot(lspci: str, lsblk: str = "", nvme_list: str = "",
     node_lines = [line for line in (nvme_list + "\n" + lsblk).splitlines()
                   if node and (node in line or controller_name in line)]
     target_match = bool(lspci_target_lines or any(model_re.search(line) for line in node_lines))
-    endpoint = bool(lspci_target_lines)
-    if not endpoint and not re.search(r"PCI bridge|Root Port", lspci, re.I):
-        endpoint = bool(target_match)
+    endpoint = bool(lspci_target_lines or any(model_re.search(line) for line in node_lines))
     # Controller/namespace/error evidence is scoped to the explicitly selected node.
     node_logs = "\n".join(line for line in dmesg.splitlines()
                            if node and (node in line or controller_name in line))
     controller = bool(controller_name and (
         re.search(rf"/dev/{controller_name}\b", nvme_list) or
-        re.search(rf"\b{controller_name}:.*controller", node_logs, re.I)))
-    namespace = bool(node and re.search(rf"\b{re.escape(node)}\b", "\n".join(node_lines)))
+        re.search(rf"\b{controller_name}:", node_logs, re.I)))
+    node_is_namespace = bool(re.fullmatch(r"nvme\d+n\d+", node))
+    namespace = bool(node_is_namespace and
+                     re.search(rf"\b{re.escape(node)}\b", "\n".join(node_lines)))
     if namespace:
         controller = True
     read_errors = bool(re.search(r"I/O error|blk_update_request|nvme.*error|"
