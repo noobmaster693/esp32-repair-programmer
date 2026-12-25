@@ -192,9 +192,11 @@ class MicrowireModel:
     def wait_ready(self, timeout_ms=20):
         if self.stuck_busy:
             raise DeviceError("Microwire write-cycle busy timeout")
-        # A real part holds DO low for its internal write cycle; this model
-        # exposes a finite number of busy polls to the host workflow.
-        self.busy_polls = 0
+        deadline = __import__("time").monotonic() + timeout_ms / 1000.0
+        while self.busy_polls > 0:
+            self.busy_polls -= 1
+            if __import__("time").monotonic() >= deadline:
+                raise DeviceError("Microwire write-cycle busy timeout")
     def transfer(self, bits: str, read_bits: int = 0) -> int:
         """bits: '0'/'1' instruction+data stream. Returns read word if any."""
         self.faults.tick()
