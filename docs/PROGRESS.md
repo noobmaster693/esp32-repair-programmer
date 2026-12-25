@@ -21,7 +21,7 @@ Evidence command: `python tools/verify.py` (offline). See `docs/VERIFICATION.md`
 | 25-series SPI EEPROM | simulated | `SpiEeprom` + model |
 | 93-series Microwire (x8/x16) | simulated | `Microwire` + model + firmware `mw xfer` bit-bang |
 | Generic SPI, I2C/SMBus, target UART RX/TX | implemented | Firmware `spi/i2c/uart` commands; host serial backend |
-| Parallel I/O adapter | blocked / not advertised | Serprog now advertises SPI only; parallel command support remains disabled until MCP23017 hardware transactions and adapter qualification are implemented |
+| Parallel I/O adapter | implemented (unqualified); serprog parallel blocked | Separate firmware `par read/write` path uses MCP23017; adapter is unqualified. Serprog advertises SPI only until its parallel commands drive and verify real adapter I/O |
 | serprog / flashrom SPI workflow | simulated | `host/repair/serprog.py` + firmware `src/core/serprog.cpp`, same opcode table; flashrom plan in `external.py` |
 
 ## Vertyanov-style Lenovo EC (UE1 IT8227E-256, NM-D562)
