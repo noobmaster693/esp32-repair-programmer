@@ -64,6 +64,27 @@ class TestSpiNor(unittest.TestCase):
         with self.assertRaises(ProfileError):
             dev.erase_range(1, 4096)
 
+    def test_original_must_match_live_device_and_confirm_error_leaks_no_token(self):
+        initial = pat(262144, 71)
+        dev, model = nor_dev(initial=initial)
+        image = pat(262144, 72)
+        with self.assertRaises(SafetyError):
+            dev.workflow(image, confirm=confirm_token("TEST", image),
+                         original=pat(262144, 73))
+        with self.assertRaises(SafetyError) as caught:
+            dev.workflow(image, confirm="wrong", blank_replacement=True)
+        self.assertNotIn(confirm_token("TEST", image), str(caught.exception))
+        self.assertEqual(bytes(model.data), initial)
+
+    def test_generic_profile_cannot_authorize_programming(self):
+        p = profiles.SpiNorProfile("GENERIC", None, 262144)
+        model = models.SpiNorModel(262144)
+        dev = SpiNor(SimulatedBackend(spi_nor=model), p)
+        image = pat(262144, 74)
+        with self.assertRaises(ProfileError):
+            dev.workflow(image, confirm=confirm_token("GENERIC", image),
+                         blank_replacement=True)
+
     def test_disconnect_and_mismatch_and_short_read(self):
         dev, _ = nor_dev(faults=models.Faults(disconnect_after_ops=5))
         with self.assertRaises(TransportError):
