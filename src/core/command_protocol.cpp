@@ -73,7 +73,7 @@ void printHelp() {
     "uart begin <baud>", "uart rx <len> <timeout_ms>", "uart tx <hex>  (unlock)",
     "par read", "par write <byte>  (unlock, MCP23017 expander)",
     "capture run <ms> [trigger_pin] [edge]",
-    "ite probe", "ite reg read <reg>", "ite reg write <reg> <val>  (unlock)",
+    "ite probe", "ite reg read|write (blocked until register map and physical sequence are qualified)",
     "serprog [idle_ms]",
   };
   for (const char* l : lines) Serial.printf("DATA help=%s\n", l);
