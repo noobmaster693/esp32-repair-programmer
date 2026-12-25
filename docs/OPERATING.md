@@ -53,8 +53,10 @@ Before a physical session, identify the exact target and measure its voltage.
 Unlock, select the matching voltage (`voltage 1.8` or `voltage 3.3`), then
 enable OE. The host checks the measured target VCC against the selected
 voltage (±0.35 V) before enabling OE; the sense divider must be calibrated.
-Host bus workflows do not turn target power on automatically. Power loose
-chips only when the adapter/current limit and wiring have been checked.
+Host bus workflows do not turn target power on by default. For a loose chip,
+construct `SerialBackend(..., power_target=True)` or use the CLI's
+`--power-target` option where supported, and only after checking adapter
+current limit and wiring. Cleanup/lock always turns that supply back off.
 The firmware returns to locked/OE-off/power-off/1.8V on lock or 120-second expiry. The serprog session renews its unlock while active and
 locks/de-energizes when it exits.
 
