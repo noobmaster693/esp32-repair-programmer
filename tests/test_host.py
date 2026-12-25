@@ -126,7 +126,7 @@ class TestEeproms(unittest.TestCase):
         stuck_dev = SpiEeprom(SimulatedBackend(spi_eeprom=stuck), p,
                               ready_timeout=0.005, poll_interval=0.001)
         with self.assertRaisesRegex(DeviceError, "WIP timeout"):
-            stuck_dev.write(0, b"\\x00")
+            stuck_dev.write(0, b"\x00")
 
     def test_edid_parse(self):
         block = bytearray(128)
