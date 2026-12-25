@@ -76,6 +76,22 @@ class TestSpiNor(unittest.TestCase):
         self.assertNotIn(confirm_token("TEST", image), str(caught.exception))
         self.assertEqual(bytes(model.data), initial)
 
+    def test_workflow_always_cleans_up_if_identity_setup_fails(self):
+        class FailingBackend:
+            cleaned = False
+            def prepare_target(self, voltage):
+                raise DeviceError("target setup failed")
+            def cleanup(self):
+                self.cleaned = True
+        backend = FailingBackend()
+        p = profiles.SpiNorProfile("TEST", bytes([0xEF,0x40,0x18]), 262144)
+        dev = SpiNor(backend, p)
+        image = pat(262144, 75)
+        with self.assertRaises(DeviceError):
+            dev.workflow(image, confirm=confirm_token("TEST", image),
+                         blank_replacement=True)
+        self.assertTrue(backend.cleaned)
+
     def test_generic_profile_cannot_authorize_programming(self):
         p = profiles.SpiNorProfile("GENERIC", None, 262144)
         model = models.SpiNorModel(262144)
