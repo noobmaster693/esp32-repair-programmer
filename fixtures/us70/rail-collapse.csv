@@ -1,0 +1,9 @@
+timestamp_us,channel,value,note
+0,3v3_in,3.30,startup
+100,3v3_in,3.29,
+200,vcc_core,0.90,
+300,vcc_core,0.40,collapsing
+400,vcc_core,0.30,
+500,vcc_core,0.20,
+0,PERST#,0,asserted
+1000,PERST#,0,still asserted

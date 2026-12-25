@@ -1,0 +1,41 @@
+// Native (host-compiled) tests for pure firmware logic. Run by tools/verify.py.
+#include <cassert>
+#include <cstdio>
+#include <cstring>
+#include "repair/core/logic.h"
+
+using namespace repair::logic;
+int main() {
+  assert(rangeOk(262144, 0, 262144));
+  assert(!rangeOk(262144, 262144, 1));
+  assert(!rangeOk(100, 90, 11));
+  uint8_t buf[8];
+  assert(decodeHex("ef4018", buf, sizeof(buf)) == 3);
+  assert(buf[0] == 0xEF && buf[1] == 0x40 && buf[2] == 0x18);
+  assert(decodeHex("-", buf, sizeof(buf)) == 0);
+  assert(decodeHex("abc", buf, sizeof(buf)) == -1);      // odd length
+  assert(decodeHex("zz", buf, sizeof(buf)) == -1);
+  assert(decodeHex("00112233445566778899", buf, sizeof(buf)) == -1);  // overflow
+  assert(spiOpcodeIsDestructive(0x02) && spiOpcodeIsDestructive(0xC7));
+  assert(!spiOpcodeIsDestructive(0x03) && !spiOpcodeIsDestructive(0x9F));
+  uint8_t map[32]; serprogCmdmap(map);
+  assert(map[0] & 0x01);                 // NOP
+  assert(map[0x10/8] & (1 << (0x10%8))); // SYNCNOP
+  assert(map[0x13/8] & (1 << (0x13%8))); // O_SPIOP
+  assert(!(map[0x06/8] & (1 << (0x06%8))));  // Q_CHIPSIZE not claimed
+  // ITE waveform: 8 states x 1.25us = 10us; SCL period 10us (100kHz),
+  // SDA period 5us (200kHz). Count transitions in one pattern repeat.
+  int sclEdges = 0, sdaEdges = 0;
+  for (int i = 0; i < 8; ++i) {
+    uint8_t a = kItePattern[i], b = kItePattern[(i+1)&7];
+    if ((a&1) != (b&1)) ++sclEdges;
+    if ((a&2) != (b&2)) ++sdaEdges;
+  }
+  assert(sclEdges == 2 && sdaEdges == 4);
+  assert(kIteTicks * 125 == 5000000);    // 40000 x 1.25us = 50ms (x100 scale)
+  assert(clampSpiHz(0) == 0);
+  assert(clampSpiHz(1) == 10000);
+  assert(clampSpiHz(100000000) == 20000000);
+  std::printf("native logic tests: PASS\n");
+  return 0;
+}

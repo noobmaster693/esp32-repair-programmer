@@ -1,0 +1,66 @@
+# Operating instructions
+
+## Safety rules (non-negotiable)
+1. Measure target bus voltage before connecting. Select 1.8 V or 3.3 V to match.
+2. Never connect ESP32 3V3/5V/VIN to a motherboard. In-circuit targets use
+   their own power; loose chips use the current-limited adapter supply.
+3. Firmware boots locked, OE off, pins Hi-Z. Destructive commands need
+   `unlock I-UNDERSTAND-DESTRUCTIVE` (expires after 120 s) **and** the host
+   workflow's confirm token. `safe` returns everything to the boot state.
+4. Keep a verified original (repeated reads matching) before erase. After
+   any interruption, inspect actual chip contents before continuing.
+
+## Build / flash / verify
+```text
+pio run                 # build firmware
+pio run -t upload       # flash ESP32
+pio device monitor -b 115200
+python tools/verify.py  # offline verification (host+native+simulations)
+python tools/verify.py --firmware --qemu   # + build/QEMU when available
+```
+
+## Host CLI (offline, no hardware)
+```text
+python host/prog.py profiles
+python host/prog.py simulate spi-nor|i2c-eeprom|spi-eeprom|microwire|ite|serprog
+python host/prog.py diff original.bin new.bin
+python host/prog.py edid edid.bin
+python host/prog.py us70 --lspci "..." --slot "known-good M.2" --resistance-ohm 1234
+python host/prog.py plan esp|stm32|swd|avr|flashrom|spi-nand|emmc|ufs --image fw.bin
+```
+
+## Host CLI (serial)
+```text
+python host/prog.py ports
+python host/prog.py --port COM5 status
+python host/prog.py --port COM5 ite-probe
+python host/prog.py --port COM5 raw "spi xfer 9f 3"
+```
+Exit status is nonzero on firmware `ERR`, timeout, or short response.
+
+## Firmware commands
+`help` lists them. Summary: `version status safe lock unlock oe power sense`,
+`gpio read|hiz|drive`, `spi config|xfer`, `i2c scan|read|write|wr`,
+`mw xfer`, `uart begin|rx|tx`, `par read|write`, `capture run`,
+`ite probe`, `ite reg read|write`, `serprog`.
+`ite read|erase|program` deliberately return `ERR ITE_NOT_QUALIFIED` until
+the eFlash sequence is validated (docs/PROGRESS.md B-ITE-1).
+
+## flashrom via serprog
+Unlock first if writing, then enter serprog mode and point flashrom at the
+same serial port:
+```text
+flashrom -p serprog:dev=COM5:115200 -r backup.bin
+```
+
+## Lenovo NM-D562 sequence (when hardware is ready)
+1. UB3: 1.8 V adapter + clip, identify, triple-read backup, verify hashes.
+2. UE1: measure battery-connector SMBus idle voltage and continuity to UE1
+   before driving anything; then `ite probe` for chip ID/revision.
+3. Only after a validated eFlash sequence exists: triple-read 262,144 bytes,
+   preserve original, then erase/blank/program/verify per host workflow.
+
+## US70 sequence
+Record unpowered 3.3 V resistance first. Then rails, then reset/clock, then
+boot evidence — in that order, into one report (`host/prog.py us70`).
+Do not format/sanitize/update firmware as a diagnostic step.

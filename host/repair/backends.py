@@ -1,0 +1,120 @@
+"""Transports: simulated device models and the ESP32 serial protocol v2.
+
+Serial protocol (firmware src/core/command_protocol.cpp):
+  request  : one ASCII line
+  response : OK/ERR line, optional DATA lines, terminating END line
+  DATA hex=<hex> carries binary payloads (chunked by the caller)
+An ERR line is always an error here, even when END follows it. (That was a
+known baseline bug: the old CLI returned success for ERR+END.)
+"""
+from __future__ import annotations
+from .errors import DeviceError, TransportError
+from . import models
+
+class SimulatedBackend:
+    """Routes bus operations to local models. Used by tests and `simulate` CLI."""
+    def __init__(self, spi_nor=None, i2c_eeprom=None, spi_eeprom=None,
+                 microwire=None, ite=None):
+        self.spi_nor = spi_nor
+        self.i2c_eeprom = i2c_eeprom
+        self.spi_eeprom = spi_eeprom
+        self.microwire = microwire
+        self.ite = ite
+        self.uart_tx_log = bytearray()
+        self.uart_rx_queue = bytearray()
+        self.gpio = {}
+        self.closed = False
+    # SPI is shared: NOR model takes precedence unless caller selects EEPROM.
+    def spi_transfer(self, write: bytes, read_len: int = 0, device: str = "nor") -> bytes:
+        model = self.spi_eeprom if device == "eeprom" else self.spi_nor
+        if model is None:
+            raise DeviceError(f"simulated backend: no SPI {device} model attached")
+        return model.spi_transfer(write, read_len)
+    def i2c_write(self, addr, data): self._i2c().i2c_write(addr, data)
+    def i2c_read(self, addr, length): return self._i2c().i2c_read(addr, length)
+    def _i2c(self):
+        if self.i2c_eeprom is None:
+            raise DeviceError("simulated backend: no I2C EEPROM model attached")
+        return self.i2c_eeprom
+    def microwire_transfer(self, bits, read_bits=0):
+        if self.microwire is None:
+            raise DeviceError("simulated backend: no Microwire model attached")
+        return self.microwire.transfer(bits, read_bits)
+    def cleanup(self):
+        self.closed = True
+
+def parse_response(lines):
+    """lines -> (data dict, hex payload bytes). Raises on ERR / missing END."""
+    data, payload, saw_end, error = {}, bytearray(), False, None
+    for line in lines:
+        line = line.strip()
+        if line == "END":
+            saw_end = True; break
+        if line.startswith("ERR"):
+            error = line
+        elif line.startswith("DATA "):
+            body = line[5:]
+            if body.startswith("hex="):
+                payload += bytes.fromhex(body[4:])
+            elif "=" in body:
+                k, v = body.split("=", 1); data[k] = v
+        elif line.startswith("OK"):
+            for token in line.split()[2:]:
+                if "=" in token:
+                    k, v = token.split("=", 1); data[k] = v
+    if error:
+        raise DeviceError(error)
+    if not saw_end:
+        raise TransportError("short response: END not received")
+    return data, bytes(payload)
+
+class SerialBackend:
+    """ESP32 over USB serial. pyserial is imported lazily so offline
+    simulation and tests never require it."""
+    def __init__(self, port, baud=115200, timeout=5.0, serial_factory=None):
+        if serial_factory is None:
+            import serial  # noqa
+            serial_factory = serial.Serial
+        self.ser = serial_factory(port, baud, timeout=0.1)
+        self.timeout = timeout
+    def command(self, text: str, timeout=None):
+        import time
+        self.ser.reset_input_buffer()
+        self.ser.write((text + "\n").encode("ascii")); self.ser.flush()
+        deadline = time.monotonic() + (timeout or self.timeout)
+        lines = []
+        while time.monotonic() < deadline:
+            raw = self.ser.readline()
+            if not raw:
+                continue
+            line = raw.decode("utf-8", errors="replace").rstrip("\r\n")
+            lines.append(line)
+            if line.strip() == "END":
+                break
+        return parse_response(lines)
+    def spi_transfer(self, write, read_len=0, device="nor"):
+        _, payload = self.command(f"spi xfer {write.hex() or '-'} {read_len}")
+        if len(payload) != read_len:
+            raise TransportError(f"SPI short read: wanted {read_len}, got {len(payload)}")
+        return payload
+    def i2c_write(self, addr, data):
+        self.command(f"i2c write {addr} {data.hex() or '-'}")
+    def i2c_read(self, addr, length):
+        _, payload = self.command(f"i2c read {addr} {length}")
+        if len(payload) != length:
+            raise TransportError(f"I2C short read: wanted {length}, got {len(payload)}")
+        return payload
+    def microwire_transfer(self, bits, read_bits=0):
+        data, _ = self.command(f"mw xfer {bits} {read_bits}")
+        return int(data.get("value", "0"), 0)
+    def unlock(self, phrase="I-UNDERSTAND-DESTRUCTIVE"):
+        return self.command(f"unlock {phrase}")
+    def lock(self):
+        return self.command("lock")
+    def cleanup(self):
+        try:
+            self.command("lock", timeout=1.0)
+            self.command("safe", timeout=1.0)
+        except Exception:
+            pass
+        self.ser.close()

@@ -1,12 +1,20 @@
 #pragma once
+#include <cstdint>
 
 namespace repair::safety {
+// Destructive operations are compiled in (protocol v2) but locked at every
+// boot. Unlocking requires the explicit phrase, expires, and is revoked by
+// `lock`, `safe`, or reset. The hardware output enable defaults OFF
+// independently of this state (docs/HARDWARE.md).
+constexpr const char* kUnlockPhrase = "I-UNDERSTAND-DESTRUCTIVE";
+constexpr uint32_t kUnlockTimeoutMs = 120000;
 
-// Phase 1 is intentionally read-only. No EC erase, flash program, SPI NOR
-// erase/write, EEPROM write, or other destructive operation is compiled in.
-constexpr bool kDestructiveCommandsEnabled = false;
-
-static_assert(!kDestructiveCommandsEnabled,
-              "Phase 1 firmware must remain read-only");
-
+bool unlock(const char* phrase);
+void lock();
+bool destructiveUnlocked();   // also enforces expiry
+void setOutputEnable(bool on);
+bool outputEnable();
+void setTargetPower(bool on);
+bool targetPower();
+void enterSafeState();        // lock + OE off + power off + pins Hi-Z
 }  // namespace repair::safety

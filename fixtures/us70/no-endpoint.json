@@ -1,0 +1,1 @@
+{"lspci": "00:1d.0 PCI bridge: Intel Root Port", "lsblk": "", "nvme_list": "", "dmesg": "", "expected": "no_pcie_endpoint", "note": "Matches the recorded Linux Mint result: no PCIe endpoint in the known-good slot."}
