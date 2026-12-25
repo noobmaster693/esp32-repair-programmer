@@ -35,8 +35,8 @@ python host/prog.py plan esp|stm32|swd|avr|flashrom|spi-nand|emmc|ufs --image fw
 ```text
 python host/prog.py ports
 python host/prog.py --port COM5 status
-python host/prog.py --port COM5 ite-probe
-python host/prog.py --port COM5 raw "spi xfer 9f 3"
+python host/prog.py --port COM5 --voltage 3.3 ite-probe
+# Raw target-bus commands require a prior unlock + voltage select + OE enable.
 ```
 Exit status is nonzero on firmware `ERR`, timeout, or short response.
 
@@ -55,8 +55,8 @@ enable OE. The firmware returns to locked/OE-off/power-off/1.8V on lock or
 120-second expiry. The serprog session renews its unlock while active and
 locks/de-energizes when it exits.
 
-Unlock first if writing, then enter serprog mode and point flashrom at the
-same serial port:
+Unlock first, select the measured voltage, and enable OE; then enter serprog
+mode and point flashrom at the same serial port:
 ```text
 flashrom -p serprog:dev=COM5:115200 -r backup.bin
 ```
