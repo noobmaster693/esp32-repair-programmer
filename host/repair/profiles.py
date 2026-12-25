@@ -75,13 +75,12 @@ class BoardProfile:
 
 SPI_NOR = {p.name: p for p in [
     # Named Lenovo UB3 target. 128 Mbit = 16 MiB, 1.8 V, SOP8-208.
-    # JEDEC manufacturer 0xC8 (GigaDevice); memory-type/capacity bytes are
-    # intentionally not asserted until read from the actual part, so
-    # identification matches on manufacturer + SFDP/capacity checks instead.
-    SpiNorProfile("GD25LR128DSIG", bytes([0xC8]), 16*1024*1024, voltage=1.8,
+    # The full JEDEC ID has not yet been recorded from the physical UB3 part.
+    # Keep this as a non-actionable reference profile until exact identity is known.
+    SpiNorProfile("GD25LR128DSIG", None, 16*1024*1024, voltage=1.8,
                   qualification="named",
-                  notes="Lenovo NM-D562 UB3 BIOS flash; 1.8V adapter required. "
-                        "Full JEDEC ID to be recorded from the physical part."),
+                  notes="IDENTIFICATION ONLY: exact three-byte JEDEC ID must be recorded "
+                        "before programming can be authorized; 1.8V adapter required."),
     SpiNorProfile("W25Q128JV", bytes([0xEF,0x40,0x18]), 16*1024*1024),
     SpiNorProfile("W25Q64JV",  bytes([0xEF,0x40,0x17]), 8*1024*1024),
     SpiNorProfile("W25Q32JV",  bytes([0xEF,0x40,0x16]), 4*1024*1024),
