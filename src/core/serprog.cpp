@@ -41,9 +41,11 @@ void run(unsigned long idleTimeoutMs) {
       case 0x01: ack(); Serial.write(1); Serial.write(0); break;
       case 0x02: { uint8_t map[32]; logic::serprogCmdmap(map); ack(); Serial.write(map, 32); break; }
       case 0x03: { const char name[16] = "ESP32-REPAIR"; ack(); Serial.write(reinterpret_cast<const uint8_t*>(name), 16); break; }
-      case 0x04: ack(); Serial.write(0x00); Serial.write(0x10); break;  // 4096
+      case 0x04: ack(); Serial.write(board::kMaxTransfer & 0xFF);
+                 Serial.write((board::kMaxTransfer >> 8) & 0xFF); break;
       case 0x05: ack(); Serial.write(0x08); break;                      // SPI only
-      case 0x07: ack(); Serial.write(0x00); Serial.write(0x10); break;
+      case 0x07: ack(); Serial.write(board::kMaxTransfer & 0xFF);
+                 Serial.write((board::kMaxTransfer >> 8) & 0xFF); break;
       case 0x08: case 0x11: { ack(); uint32_t n = board::kMaxTransfer;
                               Serial.write(n & 0xFF); Serial.write((n >> 8) & 0xFF);
                               Serial.write((n >> 16) & 0xFF); break; }
