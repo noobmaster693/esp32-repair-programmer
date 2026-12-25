@@ -24,6 +24,7 @@ int main() {
   assert(spiOpcodeIsDestructive(0x42));  // security-register program
   assert(spiOpcodeIsDestructive(0x50));  // EWSR
   assert(spiOpcodeIsDestructive(0xAD));  // SST AAI
+  assert(spiOpcodeIsDestructive(0xAB));  // release from deep power-down is not a read
   uint8_t map[32]; serprogCmdmap(map);
   assert(map[0] & 0x01);                 // NOP
   assert(map[0x10/8] & (1 << (0x10%8))); // SYNCNOP
