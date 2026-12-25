@@ -139,7 +139,8 @@ def main(argv=None) -> int:
             _print(parse_edid(open(args.file, "rb").read())); return 0
         if args.action == "us70":
             linux = us70.parse_linux_snapshot(args.lspci, args.lsblk,
-                                              args.nvme_list, args.dmesg)
+                                              args.nvme_list, args.dmesg,
+                                              target_node=args.target_node)
             meter = {}
             if args.resistance_ohm is not None:
                 meter["resistance_3v3_ohm"] = args.resistance_ohm
