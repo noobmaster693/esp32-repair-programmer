@@ -131,7 +131,8 @@ see VERIFICATION.md for what was actually run in each environment.
   explicitly hands the shared pins away from the SPI peripheral. I2C writes are
   bounded to the 128-byte Wire buffer, checked for queued length, and split by
   host page writes to avoid truncation.
-- Lock and unlock expiry stop bus peripherals, return target pins to Hi-Z,
+- Lock and unlock expiry are polled continuously in the main loop; expiry and
+  late re-unlock stop bus peripherals, return target pins to Hi-Z,
   disable OE and target power, and restore the defined 1.8 V voltage-select
   state. GPIO 25/26/27 are excluded from generic drive/Hi-Z controls.
 - US70 reports default to insufficient evidence. Present endpoints require
