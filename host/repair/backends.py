@@ -89,22 +89,28 @@ class SerialBackend:
         self._unlocked_at = 0.0
         self._oe_enabled = False
         self._voltage = None
+        self._requested_voltage = None
     def _ensure_session(self, voltage=None):
         import time
         if voltage is not None and voltage not in (1.8, 3.3):
             raise DeviceError(f"unsupported target voltage {voltage}")
+        if voltage is not None:
+            self._requested_voltage = voltage
         now = time.monotonic()
         if not self._unlocked_at or now - self._unlocked_at >= 60.0:
             self.command("unlock I-UNDERSTAND-DESTRUCTIVE")
             self._unlocked_at = now
-            # Unlock expiry de-energizes the adapter; reassert OE after renewal.
+            # Lock/expiry restores 1.8 V and disables the buses. Reapply the
+            # requested voltage before re-enabling OE.
             self._oe_enabled = False
-        if voltage is not None and voltage != self._voltage:
+            self._voltage = None
+        wanted_voltage = self._requested_voltage
+        if wanted_voltage is not None and wanted_voltage != self._voltage:
             if self._oe_enabled:
                 self.command("oe off")
                 self._oe_enabled = False
-            self.command(f"voltage {voltage:.1f}")
-            self._voltage = voltage
+            self.command(f"voltage {wanted_voltage:.1f}")
+            self._voltage = wanted_voltage
         if not self._oe_enabled:
             self.command("oe on")
             self._oe_enabled = True
