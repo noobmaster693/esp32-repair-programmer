@@ -97,6 +97,7 @@ class SerialBackend:
         if voltage is not None:
             self._requested_voltage = voltage
         now = time.monotonic()
+        state = {}
         if not self._unlocked_at or now - self._unlocked_at >= 60.0:
             self.command("unlock I-UNDERSTAND-DESTRUCTIVE")
             self._unlocked_at = now
@@ -110,6 +111,13 @@ class SerialBackend:
                 self._voltage = None
         wanted_voltage = self._requested_voltage
         if wanted_voltage is not None and wanted_voltage != self._voltage:
+            if not state:
+                state, _ = self.command("status")
+                self._oe_enabled = state.get("output_enable") == "1"
+                try:
+                    self._voltage = float(state.get("target_voltage_select", ""))
+                except (TypeError, ValueError):
+                    self._voltage = None
             if state.get("target_power") == "1":
                 raise DeviceError("turn target power off before changing voltage select")
             if self._oe_enabled:
