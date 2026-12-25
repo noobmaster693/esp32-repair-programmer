@@ -322,6 +322,7 @@ class TestSerprogAndProtocol(unittest.TestCase):
         for unsupported in (0x07, 0x08, 0x0E, 0x11, 0x16):
             self.assertFalse(command_map[unsupported // 8] & (1 << (unsupported % 8)))
         self.assertEqual(device.feed(bytes([0x04])), bytes([ACK, 0x00, 0x01]))
+        self.assertEqual(device.feed(bytes([0x07])), bytes([NAK]))
         # unknown command NAKs; oversize SPI op NAKs without desync
         self.assertEqual(device.feed(bytes([0x7F])), bytes([NAK]))
         resp = device.feed(bytes([0x13]) + (9999).to_bytes(3,"little")
