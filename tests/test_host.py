@@ -208,29 +208,29 @@ class FakeSerial:
         cmd = data.decode("ascii").strip()
         self.commands.append(cmd)
         if cmd.startswith("unlock "):
-            self.pending = [b"OK unlock expires_ms=120000\n", b"END\\n"]
+            self.pending = [b"OK unlock expires_ms=120000\n", b"END\n"]
         elif cmd == "status":
             self.pending = [
-                b"OK status\\n",
-                f"DATA unlocked=1\\n".encode(),
-                f"DATA output_enable={int(self.oe)}\\n".encode(),
-                f"DATA target_power={int(self.power)}\\n".encode(),
-                f"DATA target_voltage_select={self.voltage:.1f}\\n".encode(),
-                b"END\\n"]
+                b"OK status\n",
+                f"DATA unlocked=1\n".encode(),
+                f"DATA output_enable={int(self.oe)}\n".encode(),
+                f"DATA target_power={int(self.power)}\n".encode(),
+                f"DATA target_voltage_select={self.voltage:.1f}\n".encode(),
+                b"END\n"]
         elif cmd == "oe on":
-            self.oe = True; self.pending = [b"OK oe state=1\\n", b"END\\n"]
+            self.oe = True; self.pending = [b"OK oe state=1\n", b"END\n"]
         elif cmd == "oe off":
-            self.oe = False; self.pending = [b"OK oe state=0\\n", b"END\\n"]
+            self.oe = False; self.pending = [b"OK oe state=0\n", b"END\n"]
         elif cmd.startswith("voltage "):
             self.voltage = float(cmd.split()[1])
-            self.pending = [f"OK voltage volts={self.voltage:.1f}\\n".encode(), b"END\\n"]
+            self.pending = [f"OK voltage volts={self.voltage:.1f}\n".encode(), b"END\n"]
         elif cmd == "sense":
-            self.pending = [f"OK sense raw=1000 volts={self.voltage:.3f} divider=4.03\\n".encode(), b"END\\n"]
+            self.pending = [f"OK sense raw=1000 volts={self.voltage:.3f} divider=4.03\n".encode(), b"END\n"]
         elif cmd in ("lock", "safe"):
             self.oe = False; self.power = False; self.voltage = 1.8
-            self.pending = [b"OK safe\\n", b"END\\n"]
+            self.pending = [b"OK safe\n", b"END\n"]
         else:
-            self.pending = [b"OK command\\n", b"END\\n"]
+            self.pending = [b"OK command\n", b"END\n"]
         return len(data)
     def flush(self): pass
     def readline(self):
