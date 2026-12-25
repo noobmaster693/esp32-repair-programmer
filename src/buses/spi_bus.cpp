@@ -52,8 +52,9 @@ bool transfer(const uint8_t* write, size_t wlen, uint8_t* read, size_t rlen) {
   return true;
 }
 bool microwireTransfer(const char* bits, uint8_t readBits, uint32_t& value) {
-  // Bit-bang 93-series on CS/SK/DI/DO. Clock idle low, DI sampled on rising
-  // edge, DO read after the instruction for READ.
+  // Microwire shares the SPI pins but not the SPI peripheral. Stop hardware
+  // SPI before bit-banging so the two engines cannot contend.
+  if (g_begun) { SPI.end(); g_begun = false; }
   value = 0;
   pinMode(board::kSpiCs, OUTPUT); pinMode(board::kSpiSck, OUTPUT);
   pinMode(board::kSpiMosi, OUTPUT); pinMode(board::kSpiMiso, INPUT);
@@ -75,5 +76,25 @@ bool microwireTransfer(const char* bits, uint8_t readBits, uint32_t& value) {
   digitalWrite(board::kSpiCs, LOW);
   floatSpiPins();
   return true;
+}
+bool microwireWaitReady(uint32_t timeoutMs) {
+  if (g_begun) { SPI.end(); g_begun = false; }
+  pinMode(board::kSpiCs, OUTPUT);
+  pinMode(board::kSpiMiso, INPUT);
+  digitalWrite(board::kSpiCs, HIGH);  // CS high enables DO busy/ready indication
+  const uint32_t deadline = millis() + timeoutMs;
+  uint32_t polls = 0;
+  while (static_cast<int32_t>(millis() - deadline) < 0) {
+    if (digitalRead(board::kSpiMiso) == HIGH) {
+      digitalWrite(board::kSpiCs, LOW);
+      floatSpiPins();
+      return true;
+    }
+    if ((++polls % 100) == 0) yield();
+    delayMicroseconds(50);
+  }
+  digitalWrite(board::kSpiCs, LOW);
+  floatSpiPins();
+  return false;
 }
 }  // namespace repair::spi_bus
