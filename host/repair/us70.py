@@ -24,12 +24,15 @@ class Us70Report:
     captures: list = field(default_factory=list)   # ESP32 / scope imports
     missing_evidence: list = field(default_factory=list)
     classification: str = "insufficient_evidence"
+    target_confirmed: bool = False
     next_steps: list = field(default_factory=list)
     def to_dict(self): return asdict(self)
     def to_json(self): return json.dumps(self.to_dict(), indent=2)
 
-def classify(linux: dict) -> str:
-    if not linux:
+def classify(linux: dict, target_confirmed=False) -> str:
+    if not linux or not (target_confirmed or linux.get("target_match")):
+        return "insufficient_evidence"
+    if "pcie_endpoint" not in linux:
         return "insufficient_evidence"
     if not linux.get("pcie_endpoint"):
         return "no_pcie_endpoint"
@@ -69,16 +72,20 @@ NEXT_STEPS = {
     ],
 }
 
-def build_report(linux=None, meter=None, captures=None, slot="") -> Us70Report:
+def build_report(linux=None, meter=None, captures=None, slot="",
+                 target_confirmed=False) -> Us70Report:
     report = Us70Report(slot=slot, linux=linux or {}, meter=meter or {},
-                        captures=captures or [])
-    report.classification = classify(report.linux)
+                        captures=captures or [], target_confirmed=target_confirmed)
+    report.classification = classify(report.linux, target_confirmed=target_confirmed)
     report.next_steps = list(NEXT_STEPS[report.classification])
     # Missing evidence stays explicit, per the goal file.
     if "resistance_3v3_ohm" not in report.meter:
         report.missing_evidence.append("unpowered 3.3V input-to-ground resistance")
     if "rail_measurements" not in report.meter:
         report.missing_evidence.append("input and local regulator rail measurements")
+    if not (report.target_confirmed or report.linux.get("target_match")):
+        report.missing_evidence.append(
+            "positive identification of the Silicon Power US70 / PS5016-E16 target in the selected slot")
     if not report.captures:
         report.missing_evidence.append("timestamped power/enable/reset capture")
     if report.classification == "no_pcie_endpoint":
@@ -91,6 +98,8 @@ def build_report(linux=None, meter=None, captures=None, slot="") -> Us70Report:
 def parse_linux_snapshot(lspci: str, lsblk: str = "", nvme_list: str = "",
                          dmesg: str = "") -> dict:
     """Parse recorded command output (injectable; tests use fixtures)."""
+    target_match = bool(re.search(r"Silicon Power\\s+US70|PS5016[- ]?E16",
+                                  " ".join((lspci, lsblk, nvme_list)), re.I))
     endpoint = bool(re.search(r"Non-Volatile memory controller|NVMe|Phison|PS5016",
                               lspci, re.I))
     # A root port alone is not an endpoint.
@@ -107,12 +116,12 @@ def parse_linux_snapshot(lspci: str, lsblk: str = "", nvme_list: str = "",
     capacity_tb = None
     m = re.search(r"(\d+(?:\.\d+)?)\s*TB", nvme_list + lsblk)
     if m: capacity_tb = float(m.group(1))
-    return {"pcie_endpoint": endpoint, "nvme_controller": controller,
+    return {"target_match": target_match, "pcie_endpoint": endpoint, "nvme_controller": controller,
             "namespace": namespace, "read_errors": bool(read_errors),
             "capacity_tb": capacity_tb,
             "aer_errors": len(re.findall(r"AER|PCIe Bus Error", dmesg))}
 
-def collect_linux(runner, slot=""):
+def collect_linux(runner, slot="", target_confirmed=False):
     """runner(argv)->str. Read-only commands only."""
     def safe(argv):
         try: return runner(argv)
@@ -121,7 +130,7 @@ def collect_linux(runner, slot=""):
         safe(["lspci", "-nn"]), safe(["lsblk", "-o", "NAME,SIZE,TYPE,MODEL"]),
         safe(["nvme", "list"]), safe(["dmesg", "--level=err,warn"]))
     linux["commands"] = ["lspci -nn", "lsblk", "nvme list", "dmesg (err,warn)"]
-    return build_report(linux=linux, slot=slot)
+    return build_report(linux=linux, slot=slot, target_confirmed=target_confirmed)
 
 # ---------------------------------------------------------- capture import
 def import_capture_csv(text: str, source="scope"):
