@@ -51,8 +51,11 @@ the eFlash sequence is validated (docs/PROGRESS.md B-ITE-1).
 ## flashrom via serprog
 Before a physical session, identify the exact target and measure its voltage.
 Unlock, select the matching voltage (`voltage 1.8` or `voltage 3.3`), then
-enable OE. The firmware returns to locked/OE-off/power-off/1.8V on lock or
-120-second expiry. The serprog session renews its unlock while active and
+enable OE. The host checks the measured target VCC against the selected
+voltage (±0.35 V) before enabling OE; the sense divider must be calibrated.
+Host bus workflows do not turn target power on automatically. Power loose
+chips only when the adapter/current limit and wiring have been checked.
+The firmware returns to locked/OE-off/power-off/1.8V on lock or 120-second expiry. The serprog session renews its unlock while active and
 locks/de-energizes when it exits.
 
 Unlock first, select the measured voltage, and enable OE; then enter serprog
