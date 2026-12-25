@@ -240,6 +240,14 @@ class I2cEeprom:
     def _addr_bytes(self, mem_addr):
         return bytes([mem_addr & 0xFF]) if self.p.address_bytes == 1 \
             else mem_addr.to_bytes(2, "big")
+    def _write_pointer(self, addr):
+        for attempt in range(100):
+            try:
+                self.b.i2c_write(self._dev_addr(addr), self._addr_bytes(addr))
+                return
+            except DeviceError:
+                if attempt == 99: raise
+                time.sleep(0.001)
     def read(self, offset=0, length=None):
         _prepare_target(self.b, self.p.voltage)
         length = self.p.capacity - offset if length is None else length
@@ -251,7 +259,7 @@ class I2cEeprom:
             # do not cross a device-address block boundary on 1-byte parts
             if self.p.address_bytes == 1:
                 n = min(n, 256 - (addr % 256))
-            self.b.i2c_write(self._dev_addr(addr), self._addr_bytes(addr))
+            self._write_pointer(addr)
             chunk = self.b.i2c_read(self._dev_addr(addr), n)
             if len(chunk) != n:
                 raise TransportError(f"I2C EEPROM short read: wanted {n}, got {len(chunk)}")
