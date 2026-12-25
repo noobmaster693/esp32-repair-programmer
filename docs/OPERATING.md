@@ -3,7 +3,9 @@
 ## Safety rules (non-negotiable)
 1. Measure target bus voltage before connecting. Select 1.8 V or 3.3 V to match.
 2. Never connect ESP32 3V3/5V/VIN to a motherboard. In-circuit targets use
-   their own power; loose chips use the current-limited adapter supply.
+   their own power; loose chips use the current-limited adapter supply. Firmware
+   does not automatically enable target power; confirm target VCC is present
+   before enabling OE or running a host workflow.
 3. Firmware boots locked, OE off, pins Hi-Z. Destructive commands need
    `unlock I-UNDERSTAND-DESTRUCTIVE` (expires after 120 s) **and** the host
    workflow's confirm token. `safe` returns everything to the boot state.
@@ -25,7 +27,7 @@ python host/prog.py profiles
 python host/prog.py simulate spi-nor|i2c-eeprom|spi-eeprom|microwire|ite|serprog
 python host/prog.py diff original.bin new.bin
 python host/prog.py edid edid.bin
-python host/prog.py us70 --lspci "..." --slot "known-good M.2" --resistance-ohm 1234
+python host/prog.py us70 --lspci "..." --slot "known-good M.2" --confirm-target --resistance-ohm 1234
 python host/prog.py plan esp|stm32|swd|avr|flashrom|spi-nand|emmc|ufs --image fw.bin
 ```
 
@@ -40,7 +42,7 @@ Exit status is nonzero on firmware `ERR`, timeout, or short response.
 
 ## Firmware commands
 `help` lists them. Summary: `version status safe lock unlock oe power sense`,
-`gpio read|hiz|drive`, `spi config|xfer`, `i2c scan|read|write|wr`,
+`gpio read|hiz|drive`, `voltage 1.8|3.3`, `spi config|xfer`, `i2c scan|read|write|wr`,
 `mw xfer`, `uart begin|rx|tx`, `par read|write`, `capture run`,
 `ite probe`, `ite reg read|write`, `serprog`.
 `ite read|erase|program` deliberately return `ERR ITE_NOT_QUALIFIED` until
