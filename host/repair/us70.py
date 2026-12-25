@@ -25,6 +25,7 @@ class Us70Report:
     missing_evidence: list = field(default_factory=list)
     classification: str = "insufficient_evidence"
     target_confirmed: bool = False
+    target_node: str = ""
     next_steps: list = field(default_factory=list)
     def to_dict(self): return asdict(self)
     def to_json(self): return json.dumps(self.to_dict(), indent=2)
@@ -37,7 +38,7 @@ def classify(linux: dict, target_confirmed=False) -> str:
     # A generic NVMe endpoint is not evidence that the observed device is a
     # US70. An explicit human confirmation is only sufficient when the target
     # is absent; present endpoints must positively identify as US70 / PS5016-E16.
-    if not linux.get("target_match"):
+    if not linux.get("target_match") or not linux.get("target_node_valid"):
         return "insufficient_evidence"
     if not linux.get("nvme_controller"):
         return "pcie_without_nvme_controller"
@@ -71,14 +72,16 @@ NEXT_STEPS = {
         "Verify 2TB namespace, health/error logs and non-destructive reads across cold boots",
     ],
     "insufficient_evidence": [
+        "Identify the US70 by exact model and provide its matching /dev/nvmeXnY target node; do not aggregate other NVMe devices",
         "Run the Linux collector in the known-good slot and record meter entries",
     ],
 }
 
 def build_report(linux=None, meter=None, captures=None, slot="",
-                 target_confirmed=False) -> Us70Report:
+                 target_confirmed=False, target_node="") -> Us70Report:
     report = Us70Report(slot=slot, linux=linux or {}, meter=meter or {},
-                        captures=captures or [], target_confirmed=target_confirmed)
+                        captures=captures or [], target_confirmed=target_confirmed,
+                        target_node=target_node)
     report.classification = classify(report.linux, target_confirmed=target_confirmed)
     report.next_steps = list(NEXT_STEPS[report.classification])
     # Missing evidence stays explicit, per the goal file.
@@ -86,11 +89,12 @@ def build_report(linux=None, meter=None, captures=None, slot="",
         report.missing_evidence.append("unpowered 3.3V input-to-ground resistance")
     if "rail_measurements" not in report.meter:
         report.missing_evidence.append("input and local regulator rail measurements")
-    if (report.linux.get("pcie_endpoint") and not report.linux.get("target_match")) or (
+    if (report.linux.get("pcie_endpoint") and (
+            not report.linux.get("target_match") or not report.linux.get("target_node_valid"))) or (
             not report.linux.get("pcie_endpoint") and
             not (report.target_confirmed or report.linux.get("target_match"))):
         report.missing_evidence.append(
-            "positive identification of the Silicon Power US70 / PS5016-E16 target in the selected slot")
+            "positive US70/PS5016-E16 identification and an explicit matching NVMe target node (e.g. /dev/nvme0n1)")
     if not report.captures:
         report.missing_evidence.append("timestamped power/enable/reset capture")
     if report.classification == "no_pcie_endpoint":
@@ -101,41 +105,58 @@ def build_report(linux=None, meter=None, captures=None, slot="",
 
 # ---------------------------------------------------------- Linux collector
 def parse_linux_snapshot(lspci: str, lsblk: str = "", nvme_list: str = "",
-                         dmesg: str = "") -> dict:
-    """Parse recorded command output (injectable; tests use fixtures)."""
-    target_match = bool(re.search(r"Silicon Power\s+US70|PS5016[- ]?E16",
-                                  " ".join((lspci, lsblk, nvme_list)), re.I))
-    endpoint = bool(re.search(r"Non-Volatile memory controller|NVMe|Phison|PS5016",
-                              lspci, re.I))
-    # A root port alone is not an endpoint.
-    if re.search(r"PCI bridge|Root Port", lspci) and not endpoint:
-        endpoint = False
-    controller = bool(re.search(r"/dev/nvme\d+\b", nvme_list)) or \
-        bool(re.search(r"nvme\d+:.*controller", dmesg, re.I))
-    namespace = bool(re.search(r"/dev/nvme\d+n\d+", nvme_list + lsblk)) or \
-        bool(re.search(r"\bnvme\d+n\d+\b", lsblk))
+                         dmesg: str = "", target_node: str = "") -> dict:
+    """Parse recorded output, restricting storage evidence to one chosen node."""
+    valid_node = bool(re.fullmatch(r"(?:/dev/)?nvme\d+(?:n\d+)?", target_node.strip()))
+    node = target_node.strip().removeprefix("/dev/") if valid_node else ""
+    controller_name = re.match(r"nvme\d+", node).group(0) if node else ""
+    model_re = re.compile(r"Silicon Power\s+US70|PS5016[- ]?E16", re.I)
+    lspci_target_lines = [line for line in lspci.splitlines() if model_re.search(line)]
+    node_lines = [line for line in (nvme_list + "\n" + lsblk).splitlines()
+                  if node and (node in line or controller_name in line)]
+    target_match = bool(lspci_target_lines or any(model_re.search(line) for line in node_lines))
+    endpoint = bool(lspci_target_lines)
+    if not endpoint and not re.search(r"PCI bridge|Root Port", lspci, re.I):
+        endpoint = bool(target_match)
+    # Controller/namespace/error evidence is scoped to the explicitly selected node.
+    node_logs = "\n".join(line for line in dmesg.splitlines()
+                           if node and (node in line or controller_name in line))
+    controller = bool(controller_name and (
+        re.search(rf"/dev/{controller_name}\b", nvme_list) or
+        re.search(rf"\b{controller_name}:.*controller", node_logs, re.I)))
+    namespace = bool(node and re.search(rf"\b{re.escape(node)}\b", "\n".join(node_lines)))
     if namespace:
-        controller = True   # a namespace cannot exist without its controller
+        controller = True
     read_errors = bool(re.search(r"I/O error|blk_update_request|nvme.*error|"
-                                 r"critical warning|media.*error", dmesg, re.I)) and namespace
+                                 r"critical warning|media.*error", node_logs, re.I)) and namespace
     capacity_tb = None
-    m = re.search(r"(\d+(?:\.\d+)?)\s*TB", nvme_list + lsblk)
+    m = re.search(r"(\d+(?:\.\d+)?)\s*TB", "\n".join(node_lines))
     if m: capacity_tb = float(m.group(1))
-    return {"target_match": target_match, "pcie_endpoint": endpoint, "nvme_controller": controller,
-            "namespace": namespace, "read_errors": bool(read_errors),
-            "capacity_tb": capacity_tb,
-            "aer_errors": len(re.findall(r"AER|PCIe Bus Error", dmesg))}
+    bdf = None
+    if lspci_target_lines:
+        bm = re.search(r"\b(?:[0-9a-f]{4}:)?[0-9a-f]{2}:[0-9a-f]{2}\.[0-7]\b",
+                       lspci_target_lines[0], re.I)
+        if bm: bdf = bm.group(0)
+    aer_source = "\n".join(line for line in dmesg.splitlines()
+                            if bdf and bdf.lower() in line.lower())
+    return {"target_match": target_match, "target_node": target_node,
+            "target_node_valid": valid_node, "pcie_endpoint": endpoint,
+            "nvme_controller": controller, "namespace": namespace,
+            "read_errors": bool(read_errors), "capacity_tb": capacity_tb,
+            "aer_errors": len(re.findall(r"AER|PCIe Bus Error", aer_source))}
 
-def collect_linux(runner, slot="", target_confirmed=False):
+def collect_linux(runner, slot="", target_confirmed=False, target_node=""):
     """runner(argv)->str. Read-only commands only."""
     def safe(argv):
         try: return runner(argv)
         except Exception as exc: return f"<unavailable: {exc}>"
     linux = parse_linux_snapshot(
         safe(["lspci", "-nn"]), safe(["lsblk", "-o", "NAME,SIZE,TYPE,MODEL"]),
-        safe(["nvme", "list"]), safe(["dmesg", "--level=err,warn"]))
+        safe(["nvme", "list"]), safe(["dmesg", "--level=err,warn"]),
+        target_node=target_node)
     linux["commands"] = ["lspci -nn", "lsblk", "nvme list", "dmesg (err,warn)"]
-    return build_report(linux=linux, slot=slot, target_confirmed=target_confirmed)
+    return build_report(linux=linux, slot=slot, target_confirmed=target_confirmed,
+                        target_node=target_node)
 
 # ---------------------------------------------------------- capture import
 def import_capture_csv(text: str, source="scope"):
