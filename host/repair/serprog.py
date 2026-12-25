@@ -10,11 +10,10 @@ from .errors import DeviceError
 
 ACK, NAK = 0x06, 0x15
 NOP, Q_IFACE, Q_CMDMAP, Q_PGMNAME, Q_SERBUF, Q_BUSTYPE = 0x00,0x01,0x02,0x03,0x04,0x05
-Q_OPBUF, Q_WRNMAXLEN, Q_RDNMAXLEN, S_DELAY = 0x07, 0x08, 0x11, 0x16
 SYNCNOP, S_BUSTYPE, O_SPIOP, S_SPI_FREQ, S_PIN_STATE, S_SPI_MODE = \
     0x10, 0x12, 0x13, 0x14, 0x15, 0x17
 SUPPORTED = {NOP,Q_IFACE,Q_CMDMAP,Q_PGMNAME,Q_SERBUF,Q_BUSTYPE,Q_OPBUF,
-             Q_WRNMAXLEN,Q_RDNMAXLEN,SYNCNOP,S_BUSTYPE,O_SPIOP,S_SPI_FREQ,S_DELAY,
+             SYNCNOP,S_BUSTYPE,O_SPIOP,S_SPI_FREQ,
              S_PIN_STATE,S_SPI_MODE}
 MAX_XFER = 512
 NAME = b"ESP32-REPAIR\x00\x00\x00\x00"
@@ -58,13 +57,9 @@ class SerprogDevice:
         if cmd == Q_PGMNAME:
             return 1, bytes([ACK]) + NAME[:16]
         if cmd == Q_SERBUF:
-            return 1, bytes([ACK]) + MAX_XFER.to_bytes(2, "little")
+            return 1, bytes([ACK, 0x00, 0x01])
         if cmd == Q_BUSTYPE:
             return 1, bytes([ACK, 0x08])           # SPI only
-        if cmd == Q_OPBUF:
-            return 1, bytes([ACK]) + MAX_XFER.to_bytes(2, "little")
-        if cmd in (Q_WRNMAXLEN, Q_RDNMAXLEN):
-            return 1, bytes([ACK]) + MAX_XFER.to_bytes(3, "little")
         if cmd == S_BUSTYPE:
             if not self._need(buf, 2): return 0, b""
             return 2, bytes([ACK if buf[1] == 0x08 else NAK])
@@ -81,13 +76,6 @@ class SerprogDevice:
             if freq == 0: return 5, bytes([NAK])
             self.spi_freq = min(freq, 20_000_000)
             return 5, bytes([ACK]) + self.spi_freq.to_bytes(4, "little")
-        if cmd == S_DELAY:
-            if not self._need(buf, 5): return 0, b""
-            delay_us = int.from_bytes(buf[1:5], "little")
-            if delay_us > 100_000: return 5, bytes([NAK])
-            import time
-            time.sleep(delay_us / 1_000_000)
-            return 5, bytes([ACK])
         if cmd == O_SPIOP:
             if not self._need(buf, 7): return 0, b""
             slen = int.from_bytes(buf[1:4], "little")
