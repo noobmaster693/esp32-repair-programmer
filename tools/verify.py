@@ -13,6 +13,7 @@ import argparse, json, os, shutil, subprocess, sys, tempfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 results = []
+STRICT_SKIPS = False
 
 def run(name, argv, **kw):
     print(f"\n== {name}: {' '.join(argv)}")
@@ -25,18 +26,43 @@ def run(name, argv, **kw):
     return ok
 
 def skip(name, reason):
-    print(f"\n== {name}: SKIPPED ({reason})")
-    results.append({"check": name, "status": "skipped", "reason": reason})
+    status = "FAIL" if STRICT_SKIPS else "skipped"
+    label = "FAIL (strict skip)" if STRICT_SKIPS else "SKIPPED"
+    print(f"\n== {name}: {label} ({reason})")
+    results.append({"check": name, "status": status.lower() if status == "FAIL" else status,
+                    "reason": reason})
 
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--firmware", action="store_true")
     ap.add_argument("--qemu", action="store_true")
+    ap.add_argument("--strict", action="store_true",
+                    help="treat skipped requested checks as failures")
     ap.add_argument("--report", default=os.path.join(ROOT, "verification-report.json"))
     args = ap.parse_args()
+    global STRICT_SKIPS
+    STRICT_SKIPS = args.strict
     py = sys.executable
 
     run("host unit tests", [py, "-m", "unittest", "discover", "-s", "tests", "-v"])
+    # Load committed fixture files rather than maintaining divergent inline
+    # snapshots. Validate their shape before handing them to the CLI.
+    fixture_dir = os.path.join(ROOT, "fixtures", "us70")
+    for fixture in ("no-endpoint.json", "controller-no-namespace.json",
+                    "namespace-read-errors.json"):
+        path = os.path.join(fixture_dir, fixture)
+        try:
+            with open(path, encoding="utf-8") as fh:
+                payload = json.load(fh)
+            required = {"lspci", "lsblk", "nvme_list", "dmesg"}
+            if not isinstance(payload, dict) or not required.issubset(payload):
+                raise ValueError("fixture must contain lspci, lsblk, nvme_list and dmesg")
+            run("US70 fixture " + fixture, [py, "host/prog.py", "us70",
+                "--lspci", payload["lspci"], "--lsblk", payload["lsblk"],
+                "--nvme-list", payload["nvme_list"], "--dmesg", payload["dmesg"]])
+        except (OSError, ValueError, TypeError) as exc:
+            results.append({"check": "US70 fixture " + fixture, "status": "FAIL",
+                            "reason": str(exc)})
     for kind in ("spi-nor", "i2c-eeprom", "spi-eeprom", "microwire", "ite", "serprog"):
         run(f"simulate {kind}", [py, "host/prog.py", "simulate", kind])
     run("profiles catalogue", [py, "host/prog.py", "profiles"])
