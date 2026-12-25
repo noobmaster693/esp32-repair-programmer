@@ -316,6 +316,8 @@ class TestUs70(unittest.TestCase):
             "nvme0n1 2.0TB", "/dev/nvme0n1", "")
         self.assertFalse(linux["target_match"])
         self.assertEqual(us70.classify(linux), "insufficient_evidence")
+        self.assertEqual(us70.classify(linux, target_confirmed=True),
+                         "insufficient_evidence")
 
     def test_report_keeps_missing_evidence(self):
         report = us70.build_report(linux={"pcie_endpoint": False})
