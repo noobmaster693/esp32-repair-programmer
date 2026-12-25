@@ -115,7 +115,7 @@ def main(argv=None) -> int:
     u.add_argument("--nvme-list", default=""); u.add_argument("--dmesg", default="")
     u.add_argument("--slot", default="")
     u.add_argument("--confirm-target", action="store_true",
-                   help="confirm the selected physical slot contains the Silicon Power US70")
+                   help="confirm the selected NVMe node belongs to the Silicon Power US70")
     u.add_argument("--target-node", default="",
                    help="specific /dev/nvmeXnY node for the US70; excludes other NVMe devices")
     u.add_argument("--resistance-ohm", type=float)
