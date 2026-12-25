@@ -23,9 +23,10 @@ found on re-read are listed even where a related feature exists.
 - **G2** EEPROM edit/diff is library + CLI diff; no interactive hex editor.
   The GUI (`host/gui.py`) is minimal and untested headless; destructive
   workflows are CLI/library only.
-- **G3** Parallel I/O is MCP23017-expander based. Firmware serprog parallel
-  ops write to a RAM array, not the expander — `par read/write` does drive
-  the expander, serprog O_EXEC does not yet.
+- **G3** Parallel I/O remains unqualified. The separate `par read/write`
+  firmware path uses the MCP23017 expander, but serprog parallel operations
+  are now deliberately not advertised or accepted until equivalent real
+  adapter I/O and qualification are implemented.
 - **G4** Generic bus access exists in firmware, but the host CLI exposes it
   only via `raw`; no typed host wrappers for generic SPI/I2C/UART sessions.
 - **G5** ENE/Nuvoton/MEC and extra ITE parts are profile entries with no
