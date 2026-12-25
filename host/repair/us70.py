@@ -114,19 +114,21 @@ def parse_linux_snapshot(lspci: str, lsblk: str = "", nvme_list: str = "",
     controller_name = re.match(r"nvme\d+", node).group(0) if node else ""
     model_re = re.compile(r"Silicon Power\s+US70|PS5016[- ]?E16", re.I)
     lspci_target_lines = [line for line in lspci.splitlines() if model_re.search(line)]
-    node_lines = [line for line in (nvme_list + "\n" + lsblk).splitlines()
-                  if node and (node in line or controller_name in line)]
+    storage_lines = (nvme_list + "\n" + lsblk).splitlines()
+    node_lines = [line for line in storage_lines
+                  if node and re.search(rf"\b{re.escape(node)}\b", line)]
     target_match = bool(lspci_target_lines or any(model_re.search(line) for line in node_lines))
     endpoint = bool(lspci_target_lines or any(model_re.search(line) for line in node_lines)
                     or re.search(r"Non-Volatile memory controller|NVMe|Phison|PS5016",
                                  lspci, re.I))
     # Controller/namespace/error evidence is scoped to the explicitly selected node.
+    node_is_namespace = bool(re.fullmatch(r"nvme\d+n\d+", node))
+    log_key = node if node_is_namespace else controller_name
     node_logs = "\n".join(line for line in dmesg.splitlines()
-                           if node and (node in line or controller_name in line))
+                           if log_key and log_key in line)
     controller = bool(controller_name and (
         re.search(rf"/dev/{controller_name}\b", nvme_list) or
         re.search(rf"\b{controller_name}:", node_logs, re.I)))
-    node_is_namespace = bool(re.fullmatch(r"nvme\d+n\d+", node))
     namespace = bool(node_is_namespace and
                      re.search(rf"\b{re.escape(node)}\b", "\n".join(node_lines)))
     if namespace:
