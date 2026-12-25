@@ -96,6 +96,8 @@ def simulate(kind, profile_name):
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(prog="prog", description="ESP32 repair programmer CLI")
     parser.add_argument("--port", help="Serial port, e.g. COM5 or /dev/ttyUSB0")
+    parser.add_argument("--voltage", type=float, choices=(1.8, 3.3),
+                        help="measured target I/O voltage; required for ite-probe")
     sub = parser.add_subparsers(dest="action", required=True)
     sub.add_parser("ports"); sub.add_parser("status"); sub.add_parser("version")
     sub.add_parser("ite-probe"); sub.add_parser("profiles")
@@ -172,6 +174,10 @@ def main(argv=None) -> int:
                    "raw": getattr(args, "command", "")}[args.action]
         backend = SerialBackend(args.port, timeout=5.0 if args.action == "ite-probe" else 3.0)
         try:
+            if args.action == "ite-probe":
+                if args.voltage is None:
+                    raise RepairError("ite-probe requires --voltage 1.8 or --voltage 3.3 after measuring the target")
+                backend.prepare_target(args.voltage)
             data, payload = backend.command(command)
         finally:
             backend.ser.close()
