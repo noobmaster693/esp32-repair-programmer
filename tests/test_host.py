@@ -224,6 +224,10 @@ class FakeSerial:
         elif cmd.startswith("voltage "):
             self.voltage = float(cmd.split()[1])
             self.pending = [f"OK voltage volts={self.voltage:.1f}\n".encode(), b"END\n"]
+        elif cmd == "power on":
+            self.power = True; self.pending = [b"OK power state=1\n", b"END\n"]
+        elif cmd == "power off":
+            self.power = False; self.pending = [b"OK power state=0\n", b"END\n"]
         elif cmd == "sense":
             self.pending = [f"OK sense raw=1000 volts={self.voltage:.3f} divider=4.03\n".encode(), b"END\n"]
         elif cmd in ("lock", "safe"):
@@ -253,6 +257,17 @@ class TestSerprogAndProtocol(unittest.TestCase):
         backend.cleanup()
         self.assertFalse(fake.oe)
         self.assertEqual(fake.voltage, 1.8)
+
+    def test_serial_backend_powers_target_only_when_explicitly_requested(self):
+        fake = FakeSerial()
+        backend = SerialBackend("TEST", serial_factory=lambda *a, **k: fake,
+                                power_target=True)
+        backend.prepare_target(3.3)
+        self.assertIn("power on", fake.commands)
+        self.assertTrue(fake.power)
+        self.assertTrue(fake.oe)
+        backend.cleanup()
+        self.assertFalse(fake.power)
 
     def test_serial_backend_renews_without_unnecessarily_toggling_oe(self):
         fake = FakeSerial()
