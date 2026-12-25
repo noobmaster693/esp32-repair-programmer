@@ -213,17 +213,23 @@ class MicrowireModel:
             # for word_bits+1 and masks off the leading dummy bit.
             return raw if read_bits >= self.word_bits + 1 else raw >> 1
         if opcode == "01":      # WRITE
+            if self.busy_polls:
+                return 0
             if self.write_enabled and len(rest) >= self.word_bits:
                 self.data[addr % self.words] = int(rest[:self.word_bits], 2)
                 self.busy_polls = 5
             return 0
         if opcode == "11":      # ERASE
+            if self.busy_polls:
+                return 0
             if self.write_enabled:
                 self.data[addr % self.words] = (1 << self.word_bits) - 1
                 self.busy_polls = 5
             return 0
         # opcode 00: sub-op in top two address bits
         sub = addr_bits[:2]
+        if self.busy_polls and sub in ("10", "01"):
+            return 0
         if sub == "11": self.write_enabled = True
         elif sub == "00": self.write_enabled = False
         elif sub == "10" and self.write_enabled:   # ERAL
