@@ -7,6 +7,11 @@ bool begin(gpio_num_t sda, gpio_num_t scl, uint32_t frequencyHz) {
   Wire.end();
   // Baseline bug fix: Wire.begin() can fail; report it instead of success.
   if (!Wire.begin(static_cast<int>(sda), static_cast<int>(scl), frequencyHz)) {
+    Wire.end();
+    gpio_set_direction(sda, GPIO_MODE_INPUT);
+    gpio_set_direction(scl, GPIO_MODE_INPUT);
+    gpio_pullup_dis(sda); gpio_pullup_dis(scl);
+    gpio_pulldown_dis(sda); gpio_pulldown_dis(scl);
     return false;
   }
   Wire.setTimeOut(50);
