@@ -180,7 +180,7 @@ def main(argv=None) -> int:
                 backend.prepare_target(args.voltage)
             data, payload = backend.command(command)
         finally:
-            backend.ser.close()
+            backend.cleanup()
         _print({"data": data, "hex": payload.hex()})
         return 0
     except RepairError as exc:
