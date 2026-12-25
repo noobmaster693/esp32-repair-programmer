@@ -179,7 +179,74 @@ class TestIte(unittest.TestCase):
             physical.program_verified(image, confirm=confirm_token("IT8227E-256", image),
                                       blank_replacement=True)
 
+class FakeSerial:
+    def __init__(self, *args, **kwargs):
+        self.commands = []
+        self.pending = []
+        self.oe = False
+        self.power = False
+        self.voltage = 1.8
+    def reset_input_buffer(self):
+        self.pending = []
+    def write(self, data):
+        cmd = data.decode("ascii").strip()
+        self.commands.append(cmd)
+        if cmd.startswith("unlock "):
+            self.pending = [b"OK unlock expires_ms=120000\\n", b"END\\n"]
+        elif cmd == "status":
+            self.pending = [
+                b"OK status\\n",
+                f"DATA unlocked=1\\n".encode(),
+                f"DATA output_enable={int(self.oe)}\\n".encode(),
+                f"DATA target_power={int(self.power)}\\n".encode(),
+                f"DATA target_voltage_select={self.voltage:.1f}\\n".encode(),
+                b"END\\n"]
+        elif cmd == "oe on":
+            self.oe = True; self.pending = [b"OK oe state=1\\n", b"END\\n"]
+        elif cmd == "oe off":
+            self.oe = False; self.pending = [b"OK oe state=0\\n", b"END\\n"]
+        elif cmd.startswith("voltage "):
+            self.voltage = float(cmd.split()[1])
+            self.pending = [f"OK voltage volts={self.voltage:.1f}\\n".encode(), b"END\\n"]
+        elif cmd in ("lock", "safe"):
+            self.oe = False; self.power = False; self.voltage = 1.8
+            self.pending = [b"OK safe\\n", b"END\\n"]
+        else:
+            self.pending = [b"OK command\\n", b"END\\n"]
+        return len(data)
+    def flush(self): pass
+    def readline(self):
+        return self.pending.pop(0) if self.pending else b""
+    def close(self): pass
+
+
 class TestSerprogAndProtocol(unittest.TestCase):
+    def test_serial_backend_unlocks_selects_voltage_and_enables_oe(self):
+        fake = FakeSerial()
+        backend = SerialBackend("TEST", serial_factory=lambda *a, **k: fake)
+        backend.prepare_target(3.3)
+        self.assertIn("unlock I-UNDERSTAND-DESTRUCTIVE", fake.commands)
+        self.assertIn("voltage 3.3", fake.commands)
+        self.assertIn("oe on", fake.commands)
+        self.assertTrue(fake.oe)
+        self.assertEqual(fake.voltage, 3.3)
+        backend.i2c_write(0x50, b"\\x00")
+        self.assertTrue(any(x.startswith("i2c write 80") for x in fake.commands))
+        backend.cleanup()
+        self.assertFalse(fake.oe)
+        self.assertEqual(fake.voltage, 1.8)
+
+    def test_serial_backend_renews_without_unnecessarily_toggling_oe(self):
+        fake = FakeSerial()
+        fake.oe = True
+        fake.voltage = 3.3
+        backend = SerialBackend("TEST", serial_factory=lambda *a, **k: fake)
+        backend._unlocked_at = 0.0
+        backend.prepare_target(3.3)
+        self.assertTrue(fake.oe)
+        self.assertNotIn("oe off", fake.commands)
+        self.assertNotIn("voltage 3.3", fake.commands)
+
     def test_serprog_flashrom_sequence(self):
         model = models.SpiNorModel(262144)
         device = SerprogDevice(lambda w, r: model.spi_transfer(w, r))
@@ -225,6 +292,13 @@ class TestUs70(unittest.TestCase):
         for lspci, lsblk, nvme, dmesg, expected in cases:
             linux = us70.parse_linux_snapshot(lspci, lsblk, nvme, dmesg)
             self.assertEqual(us70.classify(linux, target_confirmed=True), expected, linux)
+    def test_generic_nvme_is_not_assumed_to_be_us70(self):
+        linux = us70.parse_linux_snapshot(
+            "01:00.0 Non-Volatile memory controller: Generic NVMe Controller",
+            "nvme0n1 2.0TB", "/dev/nvme0n1", "")
+        self.assertFalse(linux["target_match"])
+        self.assertEqual(us70.classify(linux), "insufficient_evidence")
+
     def test_report_keeps_missing_evidence(self):
         report = us70.build_report(linux={"pcie_endpoint": False})
         self.assertEqual(report.classification, "insufficient_evidence")
