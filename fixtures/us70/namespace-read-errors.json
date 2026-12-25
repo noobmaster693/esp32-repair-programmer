@@ -1,1 +1,9 @@
-{"lspci": "01:00.0 Non-Volatile memory controller: Phison PS5016", "lsblk": "nvme0n1 1.9TB", "nvme_list": "/dev/nvme0n1 2.0 TB", "dmesg": "nvme0n1: I/O error", "expected": "namespace_with_read_errors"}
+{
+  "lspci": "01:00.0 Non-Volatile memory controller: Phison PS5016-E16",
+  "lsblk": "nvme0n1 1.9TB",
+  "nvme_list": "/dev/nvme0n1 2.0 TB",
+  "dmesg": "nvme0n1: I/O error",
+  "expected": "namespace_with_read_errors",
+  "target_node": "/dev/nvme0n1",
+  "target_confirmed": true
+}
