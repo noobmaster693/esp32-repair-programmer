@@ -400,14 +400,12 @@ void dispatch(char* line) {
         return finish();
       }
       if (String(tok[2]) == "write" && n >= 5) {
-        if (!requireBusEnabled()) return;
-        uint32_t v; if (!parseU32(tok[4], v) || v > 0xFF)
-          return err("BAD_VALUE", tok[4]);
-        if (!ite_dbgr::writeRegister(reg, v, wireError))
-          return err("ITE_NO_RESPONSE", String(wireError).c_str());
-        Serial.printf("OK ite_reg_write reg=0x%02X value=0x%02X\n",
-                      (unsigned)reg, (unsigned)v);
-        return finish();
+        // Raw DBGR writes are not safe to expose as a generic register API:
+        // the IT8227E register side effects and eFlash sequence are not yet
+        // qualified. Keep physical writes blocked until a register allowlist
+        // and board-level sequence are validated.
+        return err("ITE_WRITE_NOT_QUALIFIED",
+                   "raw DBGR register writes are blocked pending a validated IT8227E register map and physical sequence");
       }
     }
     if (sub == "read" || sub == "erase" || sub == "program") {
