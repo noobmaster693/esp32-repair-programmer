@@ -62,7 +62,9 @@ bool microwireTransfer(const char* bits, uint8_t readBits, uint32_t& value) {
   digitalWrite(board::kSpiCs, HIGH);
   delayMicroseconds(2);
   for (const char* p = bits; *p; ++p) {
-    if (*p != '0' && *p != '1') { digitalWrite(board::kSpiCs, LOW); return false; }
+    if (*p != '0' && *p != '1') {
+      digitalWrite(board::kSpiCs, LOW); floatSpiPins(); return false;
+    }
     digitalWrite(board::kSpiMosi, *p == '1' ? HIGH : LOW);
     delayMicroseconds(1);
     digitalWrite(board::kSpiSck, HIGH); delayMicroseconds(1);
