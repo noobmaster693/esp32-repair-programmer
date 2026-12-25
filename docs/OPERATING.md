@@ -84,11 +84,14 @@ Do not format/sanitize/update firmware as a diagnostic step.
   frames. A timeout poisons that serial session because protocol v2 has no
   request IDs; reconnect before sending another command so a late reply cannot
   be mistaken for the next command's response.
-- serprog reports the actual 512-byte operation/transfer limit, implements
-  bounded S_DELAY (maximum 100 ms), yields while receiving fragmented frames,
-  and consumes an oversized O_SPIOP payload before NAK so the next command
-  remains aligned. If a binary frame cannot be fully received before timeout,
-  the session exits rather than treating remaining payload bytes as commands.
+- serprog advertises only the direct SPI command set it implements. It does
+  not advertise operation-buffer commands (including O_DELAY), Q_OPBUF, or
+  write/read-N buffer commands; those are not partially emulated. Q_SERBUF
+  reports the ESP32 Arduino RX buffer size (256 bytes). O_SPIOP transfer lengths
+  are capped at 512 bytes; oversized write payloads are consumed before NAK so
+  the next command stays aligned. If a frame cannot be fully received before
+  timeout, the binary session exits rather than parsing leftover payload as
+  a new command.
 - ITE raw DBGR register access remains blocked until its register map and
   physical access sequence are qualified. The ID probe is diagnostic only.
 - RPMB is excluded from generic eMMC image operations; even backup/read needs
