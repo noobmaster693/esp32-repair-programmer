@@ -127,6 +127,8 @@ class SerialBackend:
                 self._oe_enabled = False
             self.command(f"voltage {wanted_voltage:.1f}")
             self._voltage = wanted_voltage
+        if self.power_target and state.get("target_power") != "1":
+            self.command("power on")
         if not self._oe_enabled:
             sense, _ = self.command("sense")
             try:
