@@ -27,8 +27,16 @@ void err(const char* code, const char* detail) {
 }
 bool requireUnlocked() {
   if (safety::destructiveUnlocked()) return true;
-  err("LOCKED", "destructive operation requires: unlock I-UNDERSTAND-DESTRUCTIVE");
+  err("LOCKED", "operation requires an active safety unlock");
   return false;
+}
+bool requireBusEnabled() {
+  if (!requireUnlocked()) return false;
+  if (!safety::outputEnable()) {
+    err("OE_OFF", "enable adapter outputs only after selecting target voltage");
+    return false;
+  }
+  return true;
 }
 void printHex(const uint8_t* data, size_t len) {
   Serial.print("DATA hex=");
@@ -56,7 +64,7 @@ void printHelp() {
   Serial.println("OK help");
   const char* lines[] = {
     "version", "status", "safe", "lock", "unlock <phrase>",
-    "oe on|off", "power on|off", "sense",
+    "oe on|off", "power on|off", "voltage 1.8|3.3", "sense",
     "gpio read|hiz <pin>", "gpio drive <pin> <0|1>  (unlock)",
     "spi config <hz> <mode>", "spi xfer <hex|-> <readlen>",
     "i2c scan", "i2c read <addr> <len>", "i2c write <addr> <hex>  (unlock)",
@@ -78,6 +86,7 @@ void printStatus() {
   Serial.printf("DATA unlocked=%d\n", safety::destructiveUnlocked() ? 1 : 0);
   Serial.printf("DATA output_enable=%d\n", safety::outputEnable() ? 1 : 0);
   Serial.printf("DATA target_power=%d\n", safety::targetPower() ? 1 : 0);
+  Serial.printf("DATA target_voltage_select=%s\n", safety::voltageSelect18() ? "1.8" : "3.3");
   Serial.printf("DATA spi_hz=%u\n", spi_bus::frequency());
   Serial.printf("DATA uart_baud=%u\n", uart_bus::baud());
   Serial.printf("DATA cpu_mhz=%u\n", getCpuFrequencyMhz());
@@ -124,6 +133,15 @@ void dispatch(char* line) {
     safety::setTargetPower(on);
     Serial.printf("OK power state=%d\n", on ? 1 : 0); return finish();
   }
+  if (cmd == "voltage" && n >= 2) {
+    if (!requireUnlocked()) return;
+    if (safety::outputEnable() || safety::targetPower())
+      return err("VOLTAGE_BUSY", "turn OE and target power off before changing voltage");
+    String v = tok[1];
+    if (v != "1.8" && v != "3.3") return err("BAD_VOLTAGE", "expected 1.8 or 3.3");
+    safety::setVoltageSelect18(v == "1.8");
+    Serial.printf("OK voltage volts=%s\n", v.c_str()); return finish();
+  }
   if (cmd == "sense") {
     uint16_t raw; float v = gpio_manager::senseTargetVoltage(raw);
     Serial.printf("OK sense raw=%u volts=%.3f divider=%.3f\n", raw, v,
@@ -153,6 +171,7 @@ void dispatch(char* line) {
   if (cmd == "spi" && n >= 2) {
     String sub = tok[1];
     if (sub == "config" && n >= 4) {
+      if (!requireBusEnabled()) return;
       uint32_t hz, mode;
       if (!parseU32(tok[2], hz) || !parseU32(tok[3], mode) || mode > 3)
         return err("BAD_SPI_CONFIG", "hz mode(0-3)");
@@ -161,6 +180,7 @@ void dispatch(char* line) {
       return finish();
     }
     if (sub == "xfer" && n >= 4) {
+      if (!requireBusEnabled()) return;
       static uint8_t writeBuf[board::kMaxTransfer];
       static uint8_t readBuf[board::kMaxTransfer];
       int wlen = logic::decodeHex(tok[2], writeBuf, board::kMaxTransfer);
@@ -177,6 +197,7 @@ void dispatch(char* line) {
     return err("BAD_SPI", "config|xfer");
   }
   if (cmd == "i2c" && n >= 2) {
+    if (!requireBusEnabled()) return;
     String sub = tok[1];
     if (!i2c_bus::begin(board::kIteSda, board::kIteScl, 100000))
       return err("I2C_BEGIN_FAILED", "Wire.begin returned false");
@@ -203,7 +224,7 @@ void dispatch(char* line) {
       static uint8_t writeBuf[board::kMaxTransfer];
       static uint8_t readBuf[board::kMaxTransfer];
       int wlen = logic::decodeHex(tok[3], writeBuf, board::kMaxTransfer);
-      if (!parseU32(tok[2], addr) || addr > 0x7F || wlen < 0 ||
+      if (!parseU32(tok[2], addr) || addr > 0x7F || wlen < 0 || wlen > 128 ||
           (sub == "wr" && (!parseU32(tok[4], rlen) || rlen > board::kMaxTransfer))) {
         i2c_bus::end(board::kIteSda, board::kIteScl);
         return err("BAD_I2C_WRITE", "addr hex [readlen]");
@@ -229,6 +250,7 @@ void dispatch(char* line) {
     return finish();
   }
   if (cmd == "mw" && n >= 4 && String(tok[1]) == "xfer") {
+    if (!requireBusEnabled()) return;
     uint32_t readBits;
     if (!parseU32(tok[3], readBits) || readBits > 32)
       return err("BAD_MW", "bits readbits<=32");
@@ -248,12 +270,14 @@ void dispatch(char* line) {
   if (cmd == "uart" && n >= 2) {
     String sub = tok[1];
     if (sub == "begin" && n >= 3) {
+      if (!requireBusEnabled()) return;
       uint32_t baud; if (!parseU32(tok[2], baud) || baud == 0)
         return err("BAD_BAUD", tok[2]);
       uart_bus::begin(baud);
       Serial.printf("OK uart_begin baud=%u\n", baud); return finish();
     }
     if (sub == "rx" && n >= 4) {
+      if (!requireBusEnabled()) return;
       uint32_t len, timeout;
       if (!parseU32(tok[2], len) || !parseU32(tok[3], timeout) ||
           len > board::kMaxTransfer) return err("BAD_UART_RX", "len<=512 timeout_ms");
@@ -264,7 +288,7 @@ void dispatch(char* line) {
       return finish();
     }
     if (sub == "tx" && n >= 3) {
-      if (!requireUnlocked()) return;
+      if (!requireBusEnabled()) return;
       static uint8_t buf[board::kMaxTransfer];
       int len = logic::decodeHex(tok[2], buf, board::kMaxTransfer);
       if (len < 0) return err("BAD_HEX", tok[2]);
@@ -280,6 +304,7 @@ void dispatch(char* line) {
     uint8_t wireError = 0;
     String sub = tok[1];
     if (sub == "read") {
+      if (!requireBusEnabled()) { i2c_bus::end(board::kIteSda, board::kIteScl); return; }
       uint8_t reg = 0x12, value = 0;   // GPIOA
       bool ok = i2c_bus::writeRead(0x20, &reg, 1, &value, 1, wireError);
       i2c_bus::end(board::kIteSda, board::kIteScl);
@@ -320,6 +345,7 @@ void dispatch(char* line) {
   if (cmd == "ite" && n >= 2) {
     String sub = tok[1];
     if (sub == "probe") {
+      if (!requireBusEnabled()) return;
       Serial.println("INFO ite_probe activation_waveform=starting");
       auto result = ite_dbgr::probe();
       if (!result.success) {
@@ -339,6 +365,7 @@ void dispatch(char* line) {
         return err("BAD_REG", tok[3]);
       uint8_t value = 0, wireError = 0;
       if (String(tok[2]) == "read") {
+        if (!requireBusEnabled()) return;
         if (!ite_dbgr::readRegister(reg, value, wireError))
           return err("ITE_NO_RESPONSE", String(wireError).c_str());
         Serial.printf("OK ite_reg_read reg=0x%02X value=0x%02X\n",
@@ -364,11 +391,13 @@ void dispatch(char* line) {
     return err("BAD_ITE", "probe|reg read|reg write");
   }
   if (cmd == "serprog") {
+    if (!requireBusEnabled()) return;
     uint32_t idle = 30000;
     if (n >= 2) parseU32(tok[1], idle);
     Serial.println("INFO serprog entering binary mode");
     Serial.flush();
     serprog::run(idle);
+    safety::lock();
     Serial.println("OK serprog_exit");
     return finish();
   }
