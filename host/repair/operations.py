@@ -150,6 +150,11 @@ class SpiNor:
             check_image_size(image, self.p.capacity, offset)
         else:
             check_range(self.p.capacity, offset, len(image), "image")
+        identity = self.identify()
+        if identity["profile_match"] is not True:
+            raise ProfileError(
+                f"JEDEC {identity['jedec']} is not an exact, verified match for "
+                f"{self.p.name}; generic/manufacturer-only profiles cannot authorize programming")
         original_sha = _verify_original(
             self.b, self.read, self.p.capacity, original, blank_replacement, self.p.name)
         if preserve:
@@ -157,11 +162,6 @@ class SpiNor:
                 raise SafetyError("preserve ranges require the original image")
             image = preserve_ranges(image, original, preserve)
         _require_confirm(self.p.name, image, confirm)
-        identity = self.identify()
-        if identity["profile_match"] is not True:
-            raise ProfileError(
-                f"JEDEC {identity['jedec']} is not an exact, verified match for "
-                f"{self.p.name}; generic/manufacturer-only profiles cannot authorize programming")
 
         requested_end = offset + len(image)
         sector = self.p.sector_size
@@ -350,10 +350,14 @@ class SpiEeprom:
         original_sha = _verify_original(
             self.b, self.read, self.p.capacity, original, blank_replacement, self.p.name)
         _require_confirm(self.p.name, image, confirm)
-        self.write(offset, image)
-        _compare(image, self.read(offset, len(image)), offset)
-        return {"device": self.p.name, "result": "verified",
-                "image_sha256": sha256(image), "original_sha256": original_sha}
+        try:
+            self.write(offset, image)
+            _compare(image, self.read(offset, len(image)), offset)
+            return {"device": self.p.name, "result": "verified",
+                    "image_sha256": sha256(image), "original_sha256": original_sha}
+        finally:
+            try: self.b.cleanup()
+            except Exception: pass
 
 # ---------------------------------------------------------------- Microwire (93)
 class Microwire:
@@ -406,7 +410,11 @@ class Microwire:
         original_sha = _verify_original(
             self.b, self.read, self.p.capacity, original, blank_replacement, self.p.name)
         _require_confirm(self.p.name, image, confirm)
-        self.write_image(image)
-        _compare(image, self.read(), 0)
-        return {"device": self.p.name, "result": "verified",
-                "image_sha256": sha256(image), "original_sha256": original_sha}
+        try:
+            self.write_image(image)
+            _compare(image, self.read(), 0)
+            return {"device": self.p.name, "result": "verified",
+                    "image_sha256": sha256(image), "original_sha256": original_sha}
+        finally:
+            try: self.b.cleanup()
+            except Exception: pass
