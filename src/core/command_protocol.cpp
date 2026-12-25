@@ -397,7 +397,7 @@ void dispatch(char* line) {
       return err("ITE_NOT_QUALIFIED",
                  "eFlash sequence unvalidated for IT8227E-256 (blocker B-ITE-1)");
     }
-    return err("BAD_ITE", "probe|reg read|reg write");
+    return err("BAD_ITE", "probe");
   }
   if (cmd == "serprog") {
     if (!requireBusEnabled()) return;
