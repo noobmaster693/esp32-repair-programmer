@@ -2,6 +2,7 @@
 #include <repair/board_config.h>
 #include <repair/core/command_protocol.h>
 #include <repair/core/gpio_manager.h>
+#include <repair/safety.h>
 
 void setup() {
   // First application-level action: float target pins, OE/power off, locked.
