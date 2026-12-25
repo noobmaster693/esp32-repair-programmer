@@ -59,6 +59,15 @@ class TestSpiNor(unittest.TestCase):
         self.assertEqual(log["preserved_prefix_bytes"], offset % 4096)
         self.assertEqual(log["preserved_suffix_bytes"], (-end) % 4096)
 
+    def test_empty_unaligned_image_is_refused_without_erasing(self):
+        initial = pat(262144, 33)
+        dev, model = nor_dev(initial=initial)
+        with self.assertRaises(ProfileError):
+            dev.workflow(b"", offset=65537,
+                         confirm=confirm_token("TEST", b""),
+                         original=initial, full_image=False)
+        self.assertEqual(bytes(model.data), initial)
+
     def test_direct_unaligned_erase_is_refused(self):
         dev, _ = nor_dev()
         with self.assertRaises(ProfileError):
@@ -130,6 +139,21 @@ class TestEeproms(unittest.TestCase):
             log = dev.workflow(image, confirm=confirm_token(name, image),
                                blank_replacement=True)
             self.assertEqual(log["result"], "verified")
+    def test_i2c_24c512_never_exceeds_wire_tx_buffer(self):
+        class BoundedI2cBackend(SimulatedBackend):
+            def i2c_write(self, addr, data):
+                if len(data) > 128:
+                    raise DeviceError(f"Wire TX buffer overflow: {len(data)} bytes")
+                return super().i2c_write(addr, data)
+        p = profiles.I2C_EEPROM["24C512"]
+        backend = BoundedI2cBackend(i2c_eeprom=models.I2cEepromModel(
+            p.capacity, p.page_size, p.address_bytes, p.base_address))
+        dev = I2cEeprom(backend, p)
+        image = pat(p.capacity, 83)
+        log = dev.workflow(image, confirm=confirm_token(p.name, image),
+                           blank_replacement=True)
+        self.assertEqual(log["result"], "verified")
+
     def test_spi_eeprom_and_microwire_x16_x8(self):
         p = profiles.SPI_EEPROM["25LC256"]
         dev = SpiEeprom(SimulatedBackend(spi_eeprom=models.SpiEepromModel(
