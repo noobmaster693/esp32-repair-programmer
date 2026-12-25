@@ -307,6 +307,7 @@ void dispatch(char* line) {
     return err("BAD_UART", "begin|rx|tx");
   }
   if (cmd == "par" && n >= 2) {
+    if (!requireBusEnabled()) return;
     // Optional parallel adapter: MCP23017 at 0x20, port A = data bus.
     if (!i2c_bus::begin(board::kIteSda, board::kIteScl, 400000))
       return err("I2C_BEGIN_FAILED", "expander bus");
