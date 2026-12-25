@@ -72,7 +72,7 @@ class TestSpiNor(unittest.TestCase):
             dev.workflow(image, confirm=confirm_token("TEST", image),
                          original=pat(262144, 73))
         with self.assertRaises(SafetyError) as caught:
-            dev.workflow(image, confirm="wrong", blank_replacement=True)
+            dev.workflow(image, confirm="wrong", original=initial)
         self.assertNotIn(confirm_token("TEST", image), str(caught.exception))
         self.assertEqual(bytes(model.data), initial)
 
@@ -208,7 +208,7 @@ class FakeSerial:
         cmd = data.decode("ascii").strip()
         self.commands.append(cmd)
         if cmd.startswith("unlock "):
-            self.pending = [b"OK unlock expires_ms=120000\\n", b"END\\n"]
+            self.pending = [b"OK unlock expires_ms=120000\n", b"END\\n"]
         elif cmd == "status":
             self.pending = [
                 b"OK status\\n",
