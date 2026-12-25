@@ -88,6 +88,7 @@ class SerialBackend:
         self.timeout = timeout
         self._unlocked_at = 0.0
         self._oe_enabled = False
+        self._target_power_enabled = False
         self._voltage = None
         self._requested_voltage = None
     def _ensure_session(self, voltage=None):
@@ -107,6 +108,7 @@ class SerialBackend:
             # the session, lock() has already de-energized and reset voltage.
             state, _ = self.command("status")
             self._oe_enabled = state.get("output_enable") == "1"
+            self._target_power_enabled = state.get("target_power") == "1"
             try:
                 self._voltage = float(state.get("target_voltage_select", ""))
             except (TypeError, ValueError):
@@ -127,8 +129,11 @@ class SerialBackend:
                 self._oe_enabled = False
             self.command(f"voltage {wanted_voltage:.1f}")
             self._voltage = wanted_voltage
-        if self.power_target and state.get("target_power") != "1":
+        if self.power_target and not self._target_power_enabled:
+            if self._oe_enabled:
+                raise DeviceError("turn OE off before enabling target power")
             self.command("power on")
+            self._target_power_enabled = True
         if not self._oe_enabled:
             sense, _ = self.command("sense")
             try:
