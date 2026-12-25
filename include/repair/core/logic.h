@@ -39,7 +39,7 @@ inline int decodeHex(const char* text, uint8_t* out, size_t maxOut) {
 inline bool spiOpcodeIsSafeReadOnly(uint8_t op) {
   switch (op) {
     case 0x03: case 0x0B: case 0x05: case 0x35:
-    case 0x9F: case 0x90: case 0x5A: case 0xAB:
+    case 0x9F: case 0x90: case 0x5A:
       return true;
     default:
       return false;
