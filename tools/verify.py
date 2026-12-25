@@ -90,7 +90,7 @@ def main():
                                           "test/native/test_logic.cpp", "-o", exe]):
                 run("native C++ tests", [exe])
     else:
-        skip("native C++ tests", "no host C++ compiler found")
+        skip("native C++ tests", "no host C++ compiler found", requested=True)
 
     if args.firmware or args.qemu:
         pio = shutil.which("pio") or shutil.which("platformio")
