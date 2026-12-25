@@ -316,6 +316,7 @@ class TestSerprogAndProtocol(unittest.TestCase):
         advertised = device.feed(bytes([0x02]))
         self.assertEqual(advertised[0], ACK)
         command_map = advertised[1:]
+        self.assertTrue(command_map[0x16 // 8] & (1 << (0x16 % 8)))
         for unsupported in range(0x09, 0x10):
             self.assertFalse(command_map[unsupported // 8] & (1 << (unsupported % 8)))
         self.assertEqual(device.feed(bytes([0x09])), bytes([NAK]))
