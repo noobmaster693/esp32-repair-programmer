@@ -18,6 +18,12 @@ int main() {
   assert(decodeHex("00112233445566778899", buf, sizeof(buf)) == -1);  // overflow
   assert(spiOpcodeIsDestructive(0x02) && spiOpcodeIsDestructive(0xC7));
   assert(!spiOpcodeIsDestructive(0x03) && !spiOpcodeIsDestructive(0x9F));
+  // Unknown and extended destructive SPI commands fail closed.
+  assert(spiOpcodeIsDestructive(0x12));  // 4-byte page program
+  assert(spiOpcodeIsDestructive(0x21));  // alternate sector erase
+  assert(spiOpcodeIsDestructive(0x42));  // security-register program
+  assert(spiOpcodeIsDestructive(0x50));  // EWSR
+  assert(spiOpcodeIsDestructive(0xAD));  // SST AAI
   uint8_t map[32]; serprogCmdmap(map);
   assert(map[0] & 0x01);                 // NOP
   assert(map[0x10/8] & (1 << (0x10%8))); // SYNCNOP
