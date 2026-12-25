@@ -132,31 +132,3 @@ class SerprogClient:
         if resp[0] != ACK:
             raise DeviceError("serprog O_SPIOP NAK")
         return resp[1:1+read_len]
-        return 1, bytes([NAK])
-
-class SerprogClient:
-    """Minimal client used to test the device (and a real firmware in serprog
-    mode) the way flashrom would: sync, iface, cmdmap, SPI op."""
-    def __init__(self, exchange):
-        self.exchange = exchange      # bytes -> bytes
-    def _cmd(self, data, expect=1):
-        resp = self.exchange(data)
-        if len(resp) < expect:
-            raise DeviceError(f"serprog short response to 0x{data[0]:02X}")
-        return resp
-    def sync(self):
-        resp = self._cmd(bytes([SYNCNOP]), 2)
-        if resp[:2] != bytes([NAK, ACK]):
-            raise DeviceError("serprog sync failed")
-    def iface(self):
-        resp = self._cmd(bytes([Q_IFACE]), 3)
-        if resp[0] != ACK:
-            raise DeviceError("serprog Q_IFACE NAK")
-        return int.from_bytes(resp[1:3], "little")
-    def spi_op(self, write: bytes, read_len: int) -> bytes:
-        req = bytes([O_SPIOP]) + len(write).to_bytes(3, "little") \
-            + read_len.to_bytes(3, "little") + write
-        resp = self._cmd(req, 1 + read_len)
-        if resp[0] != ACK:
-            raise DeviceError("serprog O_SPIOP NAK")
-        return resp[1:1+read_len]
