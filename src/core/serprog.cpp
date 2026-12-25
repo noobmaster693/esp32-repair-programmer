@@ -42,14 +42,8 @@ void run(unsigned long idleTimeoutMs) {
       case 0x01: ack(); Serial.write(1); Serial.write(0); break;
       case 0x02: { uint8_t map[32]; logic::serprogCmdmap(map); ack(); Serial.write(map, 32); break; }
       case 0x03: { const char name[16] = "ESP32-REPAIR"; ack(); Serial.write(reinterpret_cast<const uint8_t*>(name), 16); break; }
-      case 0x04: ack(); Serial.write(board::kMaxTransfer & 0xFF);
-                 Serial.write((board::kMaxTransfer >> 8) & 0xFF); break;
+      case 0x04: ack(); Serial.write(0x00); Serial.write(0x01); break; // 256-byte RX buffer
       case 0x05: ack(); Serial.write(0x08); break;                      // SPI only
-      case 0x07: ack(); Serial.write(board::kMaxTransfer & 0xFF);
-                 Serial.write((board::kMaxTransfer >> 8) & 0xFF); break;
-      case 0x08: case 0x11: { ack(); uint32_t n = board::kMaxTransfer;
-                              Serial.write(n & 0xFF); Serial.write((n >> 8) & 0xFF);
-                              Serial.write((n >> 16) & 0xFF); break; }
       case 0x12: if (readExact(buf, 1, deadline)) (buf[0] == 8) ? ack() : nak(); break;
       case 0x15: if (readExact(buf, 1, deadline)) { spi_bus::setPinState(buf[0] != 0); ack(); } break;
       case 0x17: if (readExact(buf, 1, deadline)) { if (buf[0] > 3) nak(); else { spi_bus::setMode(buf[0]); ack(); } } break;
@@ -59,13 +53,6 @@ void run(unsigned long idleTimeoutMs) {
                    if (f == 0) { nak(); break; }
                    spi_bus::setFrequency(f); f = spi_bus::frequency();
                    ack(); for (int i = 0; i < 4; ++i) Serial.write((f >> (8*i)) & 0xFF);
-                 } break;
-      case 0x16: if (readExact(buf, 4, deadline)) {
-                   uint32_t us = buf[0] | (buf[1] << 8) | (buf[2] << 16) |
-                                 (static_cast<uint32_t>(buf[3]) << 24);
-                   if (us > 100000) { nak(); break; }
-                   if (us) { delay(us / 1000); delayMicroseconds(us % 1000); }
-                   ack();
                  } break;
       case 0x13: {  // O_SPIOP
         if (!readExact(buf, 6, deadline)) break;
