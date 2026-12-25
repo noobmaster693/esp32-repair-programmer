@@ -39,10 +39,11 @@ found on re-read are listed even where a related feature exists.
   to NAND/eMMC hardware.
 - **G8** Protected adapter is a textual design + BOM-level description.
   No schematic, PCB layout, or fabricated/qualified hardware.
-- **G9** No flashable firmware binary was produced in the Muse VM
-  (PlatformIO toolchain download timed out); QEMU boot check is implemented
-  but was not run there; Wokwi was not tried; PlatformIO `native` env is
-  untested (host g++ native tests were run instead).
+- **G9** The Muse VM did not produce a firmware binary because its
+  PlatformIO toolchain download timed out. GitHub Actions subsequently
+  completed the `esp32dev` PlatformIO build and uploaded firmware BIN/ELF
+  artifacts (CI evidence); QEMU boot was not run, Wokwi was not tried, and
+  PlatformIO `native` remains untested (host g++ native tests were used).
 - **G10** Passive I2C/SPI sniffing is not implemented; capture is polling
   GPIO + UART with reported poll rate. Baud detection is host-side only.
   Analog capture is a single `sense` reading, not a sampled timeline.
