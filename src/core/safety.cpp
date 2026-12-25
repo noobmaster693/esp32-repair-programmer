@@ -21,6 +21,9 @@ void driveControl(gpio_num_t pin, bool on) {
 }  // namespace
 
 bool unlock(const char* phrase) {
+  // If a previous session expired while the host was idle, de-energize before
+  // granting a new one. Never let a late re-unlock preserve stale OE/power.
+  destructiveUnlocked();
   if (!phrase || std::strcmp(phrase, kUnlockPhrase) != 0) return false;
   g_unlocked = true;
   g_unlockDeadline = millis() + kUnlockTimeoutMs;
@@ -49,6 +52,7 @@ bool refreshUnlock() {
   g_unlockDeadline = millis() + kUnlockTimeoutMs;
   return true;
 }
+void pollExpiry() { destructiveUnlocked(); }
 void setVoltageSelect18(bool is18V) {
   g_voltage18 = is18V;
   driveControl(board::kVoltageSelect, is18V ? 0 : 1);
