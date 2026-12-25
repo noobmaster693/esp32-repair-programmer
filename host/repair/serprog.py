@@ -58,11 +58,11 @@ class SerprogDevice:
         if cmd == Q_PGMNAME:
             return 1, bytes([ACK]) + NAME[:16]
         if cmd == Q_SERBUF:
-            return 1, bytes([ACK]) + (4096).to_bytes(2, "little")
+            return 1, bytes([ACK]) + MAX_XFER.to_bytes(2, "little")
         if cmd == Q_BUSTYPE:
             return 1, bytes([ACK, 0x08])           # SPI only
         if cmd == Q_OPBUF:
-            return 1, bytes([ACK]) + (4096).to_bytes(2, "little")
+            return 1, bytes([ACK]) + MAX_XFER.to_bytes(2, "little")
         if cmd in (Q_WRNMAXLEN, Q_RDNMAXLEN):
             return 1, bytes([ACK]) + MAX_XFER.to_bytes(3, "little")
         if cmd == S_BUSTYPE:
