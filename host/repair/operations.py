@@ -69,7 +69,7 @@ class SpiNor:
         # A profile is actionable only with an exact three-byte JEDEC match.
         # Manufacturer-only and generic profiles are identification hints,
         # never authorization to erase/program.
-        match = (len(self.p.jedec_id) == 3 and jedec == self.p.jedec_id
+        match = (self.p.jedec_id is not None and len(self.p.jedec_id) == 3 and jedec == self.p.jedec_id
                  and jedec not in (b"\x00\x00\x00", b"\xFF\xFF\xFF"))
         return {"jedec": jedec.hex(), "sfdp_signature_ok": sfdp == b"SFDP",
                 "profile": self.p.name, "profile_match": match,
