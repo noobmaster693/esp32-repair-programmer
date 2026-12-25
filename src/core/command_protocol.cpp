@@ -69,7 +69,7 @@ void printHelp() {
     "spi config <hz> <mode>", "spi xfer <hex|-> <readlen>",
     "i2c scan", "i2c read <addr> <len>", "i2c write <addr> <hex>  (unlock)",
     "i2c wr <addr> <hex> <readlen>  (unlock if write nonempty)",
-    "mw xfer <bits> <readbits>",
+    "mw xfer <bits> <readbits>", "mw ready <timeout_ms>",
     "uart begin <baud>", "uart rx <len> <timeout_ms>", "uart tx <hex>  (unlock)",
     "par read", "par write <byte>  (unlock, MCP23017 expander)",
     "capture run <ms> [trigger_pin] [edge]",
@@ -161,7 +161,7 @@ void dispatch(char* line) {
       Serial.printf("OK gpio_hiz pin=%u\n", pin); return finish();
     }
     if (sub == "drive" && n >= 4) {
-      if (!requireUnlocked()) return;
+      if (!requireBusEnabled()) return;
       uint32_t level; if (!parseU32(tok[3], level)) return err("BAD_LEVEL", tok[3]);
       if (!gpio_manager::driveLevel(pin, level)) return err("PIN_NOT_DRIVABLE", tok[2]);
       Serial.printf("OK gpio_drive pin=%u level=%u\n", pin, level); return finish();
@@ -249,6 +249,15 @@ void dispatch(char* line) {
     i2c_bus::end(board::kIteSda, board::kIteScl);
     return finish();
   }
+  if (cmd == "mw" && n >= 3 && String(tok[1]) == "ready") {
+    if (!requireBusEnabled()) return;
+    uint32_t timeout = 20;
+    if (n >= 3 && (!parseU32(tok[2], timeout) || timeout == 0 || timeout > 100))
+      return err("BAD_MW_TIMEOUT", "timeout_ms 1..100");
+    if (!spi_bus::microwireWaitReady(timeout))
+      return err("MW_BUSY_TIMEOUT", "Microwire device did not become ready");
+    Serial.println("OK mw_ready"); return finish();
+  }
   if (cmd == "mw" && n >= 4 && String(tok[1]) == "xfer") {
     if (!requireBusEnabled()) return;
     uint32_t readBits;
@@ -312,9 +321,9 @@ void dispatch(char* line) {
       Serial.printf("OK par_read value=0x%02X\n", value); return finish();
     }
     if (sub == "write" && n >= 3) {
-      if (!safety::destructiveUnlocked()) {
+      if (!requireBusEnabled()) {
         i2c_bus::end(board::kIteSda, board::kIteScl);
-        return err("LOCKED", "par write requires unlock");
+        return;
       }
       uint32_t value; if (!parseU32(tok[2], value) || value > 0xFF) {
         i2c_bus::end(board::kIteSda, board::kIteScl);
@@ -361,6 +370,7 @@ void dispatch(char* line) {
       return finish();
     }
     if (sub == "reg" && n >= 4) {
+      if (!requireBusEnabled()) return;
       uint32_t reg; if (!parseU32(tok[3], reg) || reg > 0xFF)
         return err("BAD_REG", tok[3]);
       uint8_t value = 0, wireError = 0;
@@ -373,7 +383,7 @@ void dispatch(char* line) {
         return finish();
       }
       if (String(tok[2]) == "write" && n >= 5) {
-        if (!requireUnlocked()) return;
+        if (!requireBusEnabled()) return;
         uint32_t v; if (!parseU32(tok[4], v) || v > 0xFF)
           return err("BAD_VALUE", tok[4]);
         if (!ite_dbgr::writeRegister(reg, v, wireError))
