@@ -12,4 +12,5 @@ void setPinState(bool enabled);   // serprog S_PIN_STATE
 bool transfer(const uint8_t* write, size_t wlen, uint8_t* read, size_t rlen);
 // Microwire (93-series) bit transfer on the SPI pins; bits is '0'/'1' text.
 bool microwireTransfer(const char* bits, uint8_t readBits, uint32_t& value);
+bool microwireWaitReady(uint32_t timeoutMs);
 }  // namespace repair::spi_bus

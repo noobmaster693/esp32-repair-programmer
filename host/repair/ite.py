@@ -53,9 +53,16 @@ class IteWorkflow:
                               "before enabling erase/program, or declare blank replacement")
         if original is not None:
             validate_image(original, self.capacity)
+            current = self.b.read(0, self.capacity)
+            if current != original or sha256(current) != sha256(original):
+                raise SafetyError("ITE contents do not match the supplied original backup")
+        elif blank_replacement:
+            current = self.b.read(0, self.capacity)
+            if any(b != 0xFF for b in current):
+                raise SafetyError("ITE replacement is not blank; refusing destructive operation")
         expected = confirm_token("IT8227E-256", image)
         if confirm != expected:
-            raise SafetyError(f"explicit confirmation required: {expected!r}")
+            raise SafetyError("explicit confirmation required; token mismatch")
         if self.physical:
             raise SafetyError("physical ITE erase/program is blocked pending a validated "
                               "DBGR eFlash sequence and board connection (B-ITE-1/B-ITE-2)")

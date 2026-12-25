@@ -104,8 +104,13 @@ EMMC_PARTITIONS = ("boot0", "boot1", "rpmb", "gp1", "gp2", "gp3", "gp4", "user")
 def emmc_plan(partition, image: bytes, operation="backup", preserve_device_data=True):
     if partition not in EMMC_PARTITIONS:
         raise ProfileError(f"eMMC partition {partition!r}; choose from {EMMC_PARTITIONS}")
-    if operation == "restore" and partition == "rpmb":
-        raise SafetyError("RPMB restore is refused: authenticated, device-specific data")
+    if operation not in ("backup", "restore", "erase", "info"):
+        raise ProfileError(f"unsupported eMMC operation {operation!r}")
+    # RPMB is authenticated and bound to the individual device. Even reads
+    # require the device-specific key/nonce protocol; a generic image workflow
+    # must not imply that RPMB can be backed up or restored as raw bytes.
+    if partition == "rpmb" and operation != "info":
+        raise SafetyError("RPMB data access is refused: authenticated, device-specific protocol and keys required")
     return {"target": "eMMC", "partition": partition, "operation": operation,
             "image_sha256": sha256(image) if image else None,
             "preserve_device_specific_data": preserve_device_data,

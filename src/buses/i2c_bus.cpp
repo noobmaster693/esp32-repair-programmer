@@ -7,6 +7,11 @@ bool begin(gpio_num_t sda, gpio_num_t scl, uint32_t frequencyHz) {
   Wire.end();
   // Baseline bug fix: Wire.begin() can fail; report it instead of success.
   if (!Wire.begin(static_cast<int>(sda), static_cast<int>(scl), frequencyHz)) {
+    Wire.end();
+    gpio_set_direction(sda, GPIO_MODE_INPUT);
+    gpio_set_direction(scl, GPIO_MODE_INPUT);
+    gpio_pullup_dis(sda); gpio_pullup_dis(scl);
+    gpio_pulldown_dis(sda); gpio_pulldown_dis(scl);
     return false;
   }
   Wire.setTimeOut(50);
@@ -23,8 +28,12 @@ void end(gpio_num_t sda, gpio_num_t scl) {
   gpio_pulldown_dis(sda); gpio_pulldown_dis(scl);
 }
 bool write(uint8_t addr, const uint8_t* data, size_t len, uint8_t& wireError) {
+  if (len > 128) { wireError = 0xFD; return false; }
   Wire.beginTransmission(addr);
-  if (len) Wire.write(data, len);
+  if (len && Wire.write(data, len) != len) {
+    Wire.end();  // abort; never transmit a truncated EEPROM page
+    wireError = 0xFD; return false;
+  }
   wireError = Wire.endTransmission(true);
   return wireError == 0;
 }
@@ -41,8 +50,12 @@ bool read(uint8_t addr, uint8_t* data, size_t len, uint8_t& wireError) {
 }
 bool writeRead(uint8_t addr, const uint8_t* w, size_t wlen,
                uint8_t* r, size_t rlen, uint8_t& wireError) {
+  if (wlen > 128) { wireError = 0xFD; return false; }
   Wire.beginTransmission(addr);
-  if (wlen) Wire.write(w, wlen);
+  if (wlen && Wire.write(w, wlen) != wlen) {
+    Wire.end();  // abort; never transmit a truncated register/address phase
+    wireError = 0xFD; return false;
+  }
   wireError = Wire.endTransmission(false);   // repeated start
   if (wireError != 0) return false;
   return read(addr, r, rlen, wireError);

@@ -3,6 +3,7 @@
 #include "driver/gpio.h"
 
 namespace repair::i2c_bus {
+constexpr size_t kMaxWriteBytes = 128;
 bool begin(gpio_num_t sda, gpio_num_t scl, uint32_t frequencyHz);
 void end(gpio_num_t sda, gpio_num_t scl);
 bool write(uint8_t addr, const uint8_t* data, size_t len, uint8_t& wireError);

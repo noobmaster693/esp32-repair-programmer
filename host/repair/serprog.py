@@ -10,11 +10,10 @@ from .errors import DeviceError
 
 ACK, NAK = 0x06, 0x15
 NOP, Q_IFACE, Q_CMDMAP, Q_PGMNAME, Q_SERBUF, Q_BUSTYPE = 0x00,0x01,0x02,0x03,0x04,0x05
-Q_OPBUF, Q_WRNMAXLEN, Q_RDNMAXLEN = 0x07, 0x08, 0x11
 SYNCNOP, S_BUSTYPE, O_SPIOP, S_SPI_FREQ, S_PIN_STATE, S_SPI_MODE = \
     0x10, 0x12, 0x13, 0x14, 0x15, 0x17
-SUPPORTED = {NOP,Q_IFACE,Q_CMDMAP,Q_PGMNAME,Q_SERBUF,Q_BUSTYPE,Q_OPBUF,
-             Q_WRNMAXLEN,Q_RDNMAXLEN,SYNCNOP,S_BUSTYPE,O_SPIOP,S_SPI_FREQ,
+SUPPORTED = {NOP,Q_IFACE,Q_CMDMAP,Q_PGMNAME,Q_SERBUF,Q_BUSTYPE,
+             SYNCNOP,S_BUSTYPE,O_SPIOP,S_SPI_FREQ,
              S_PIN_STATE,S_SPI_MODE}
 MAX_XFER = 512
 NAME = b"ESP32-REPAIR\x00\x00\x00\x00"
@@ -58,13 +57,9 @@ class SerprogDevice:
         if cmd == Q_PGMNAME:
             return 1, bytes([ACK]) + NAME[:16]
         if cmd == Q_SERBUF:
-            return 1, bytes([ACK]) + (4096).to_bytes(2, "little")
+            return 1, bytes([ACK, 0x00, 0x01])
         if cmd == Q_BUSTYPE:
             return 1, bytes([ACK, 0x08])           # SPI only
-        if cmd == Q_OPBUF:
-            return 1, bytes([ACK]) + (4096).to_bytes(2, "little")
-        if cmd in (Q_WRNMAXLEN, Q_RDNMAXLEN):
-            return 1, bytes([ACK]) + MAX_XFER.to_bytes(3, "little")
         if cmd == S_BUSTYPE:
             if not self._need(buf, 2): return 0, b""
             return 2, bytes([ACK if buf[1] == 0x08 else NAK])
@@ -97,34 +92,6 @@ class SerprogDevice:
             if len(data) != rlen:
                 return 7 + slen, bytes([NAK])
             return 7 + slen, bytes([ACK]) + data
-        return 1, bytes([NAK])
-
-class SerprogClient:
-    """Minimal client used to test the device (and a real firmware in serprog
-    mode) the way flashrom would: sync, iface, cmdmap, SPI op."""
-    def __init__(self, exchange):
-        self.exchange = exchange      # bytes -> bytes
-    def _cmd(self, data, expect=1):
-        resp = self.exchange(data)
-        if len(resp) < expect:
-            raise DeviceError(f"serprog short response to 0x{data[0]:02X}")
-        return resp
-    def sync(self):
-        resp = self._cmd(bytes([SYNCNOP]), 2)
-        if resp[:2] != bytes([NAK, ACK]):
-            raise DeviceError("serprog sync failed")
-    def iface(self):
-        resp = self._cmd(bytes([Q_IFACE]), 3)
-        if resp[0] != ACK:
-            raise DeviceError("serprog Q_IFACE NAK")
-        return int.from_bytes(resp[1:3], "little")
-    def spi_op(self, write: bytes, read_len: int) -> bytes:
-        req = bytes([O_SPIOP]) + len(write).to_bytes(3, "little") \
-            + read_len.to_bytes(3, "little") + write
-        resp = self._cmd(req, 1 + read_len)
-        if resp[0] != ACK:
-            raise DeviceError("serprog O_SPIOP NAK")
-        return resp[1:1+read_len]
         return 1, bytes([NAK])
 
 class SerprogClient:

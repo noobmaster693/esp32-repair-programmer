@@ -96,6 +96,10 @@ def simulate(kind, profile_name):
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(prog="prog", description="ESP32 repair programmer CLI")
     parser.add_argument("--port", help="Serial port, e.g. COM5 or /dev/ttyUSB0")
+    parser.add_argument("--voltage", type=float, choices=(1.8, 3.3),
+                        help="measured target I/O voltage; required for ite-probe")
+    parser.add_argument("--power-target", action="store_true",
+                        help="explicitly enable the adapter's current-limited target supply")
     sub = parser.add_subparsers(dest="action", required=True)
     sub.add_parser("ports"); sub.add_parser("status"); sub.add_parser("version")
     sub.add_parser("ite-probe"); sub.add_parser("profiles")
@@ -110,6 +114,10 @@ def main(argv=None) -> int:
     u.add_argument("--lspci", default=""); u.add_argument("--lsblk", default="")
     u.add_argument("--nvme-list", default=""); u.add_argument("--dmesg", default="")
     u.add_argument("--slot", default="")
+    u.add_argument("--confirm-target", action="store_true",
+                   help="confirm the selected NVMe node belongs to the Silicon Power US70")
+    u.add_argument("--target-node", default="",
+                   help="specific /dev/nvmeXnY node for the US70; excludes other NVMe devices")
     u.add_argument("--resistance-ohm", type=float)
     plan = sub.add_parser("plan")
     plan.add_argument("target", choices=["esp","stm32","swd","avr","flashrom",
@@ -131,11 +139,14 @@ def main(argv=None) -> int:
             _print(parse_edid(open(args.file, "rb").read())); return 0
         if args.action == "us70":
             linux = us70.parse_linux_snapshot(args.lspci, args.lsblk,
-                                              args.nvme_list, args.dmesg)
+                                              args.nvme_list, args.dmesg,
+                                              target_node=args.target_node)
             meter = {}
             if args.resistance_ohm is not None:
                 meter["resistance_3v3_ohm"] = args.resistance_ohm
-            print(us70.build_report(linux=linux, meter=meter, slot=args.slot).to_json())
+            print(us70.build_report(linux=linux, meter=meter, slot=args.slot,
+                                    target_confirmed=args.confirm_target,
+                                    target_node=args.target_node).to_json())
             return 0
         if args.action == "plan":
             image = open(args.image, "rb").read() if os.path.exists(args.image) else b"\x00"
@@ -167,11 +178,16 @@ def main(argv=None) -> int:
         command = {"status": "status", "version": "version",
                    "ite-probe": "ite probe",
                    "raw": getattr(args, "command", "")}[args.action]
-        backend = SerialBackend(args.port, timeout=5.0 if args.action == "ite-probe" else 3.0)
+        backend = SerialBackend(args.port, timeout=5.0 if args.action == "ite-probe" else 3.0,
+                                power_target=args.power_target)
         try:
+            if args.action == "ite-probe":
+                if args.voltage is None:
+                    raise RepairError("ite-probe requires --voltage 1.8 or --voltage 3.3 after measuring the target")
+                backend.prepare_target(args.voltage)
             data, payload = backend.command(command)
         finally:
-            backend.ser.close()
+            backend.cleanup()
         _print({"data": data, "hex": payload.hex()})
         return 0
     except RepairError as exc:

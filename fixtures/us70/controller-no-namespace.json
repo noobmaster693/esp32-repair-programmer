@@ -1,1 +1,9 @@
-{"lspci": "01:00.0 Non-Volatile memory controller: Phison PS5016", "lsblk": "", "nvme_list": "/dev/nvme0", "dmesg": "", "expected": "controller_without_namespace"}
+{
+  "lspci": "01:00.0 Non-Volatile memory controller: Phison PS5016-E16",
+  "lsblk": "",
+  "nvme_list": "/dev/nvme0",
+  "dmesg": "",
+  "expected": "controller_without_namespace",
+  "target_node": "/dev/nvme0",
+  "target_confirmed": true
+}

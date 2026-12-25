@@ -17,6 +17,7 @@ bool readExact(uint8_t* buf, size_t len, unsigned long deadline) {
   size_t got = 0;
   while (got < len && static_cast<long>(millis() - deadline) < 0) {
     if (Serial.available()) buf[got++] = static_cast<uint8_t>(Serial.read());
+    else delay(1);  // yield while waiting for fragmented serial frames
   }
   return got == len;
 }
@@ -28,6 +29,9 @@ void nak() { Serial.write(kNak); }
 void run(unsigned long idleTimeoutMs) {
   unsigned long deadline = millis() + idleTimeoutMs;
   while (static_cast<long>(millis() - deadline) < 0) {
+    // A binary flashrom session cannot send the text unlock command again.
+    // Renew while the session is alive; expiry/lock de-energizes the adapter.
+    if (!safety::refreshUnlock() || !safety::outputEnable()) break;
     if (!Serial.available()) { delay(1); continue; }
     deadline = millis() + idleTimeoutMs;
     uint8_t cmd = static_cast<uint8_t>(Serial.read());
@@ -38,12 +42,8 @@ void run(unsigned long idleTimeoutMs) {
       case 0x01: ack(); Serial.write(1); Serial.write(0); break;
       case 0x02: { uint8_t map[32]; logic::serprogCmdmap(map); ack(); Serial.write(map, 32); break; }
       case 0x03: { const char name[16] = "ESP32-REPAIR"; ack(); Serial.write(reinterpret_cast<const uint8_t*>(name), 16); break; }
-      case 0x04: ack(); Serial.write(0x00); Serial.write(0x10); break;  // 4096
+      case 0x04: ack(); Serial.write(0x00); Serial.write(0x01); break; // 256-byte RX buffer
       case 0x05: ack(); Serial.write(0x08); break;                      // SPI only
-      case 0x07: ack(); Serial.write(0x00); Serial.write(0x10); break;
-      case 0x08: case 0x11: { ack(); uint32_t n = board::kMaxTransfer;
-                              Serial.write(n & 0xFF); Serial.write((n >> 8) & 0xFF);
-                              Serial.write((n >> 16) & 0xFF); break; }
       case 0x12: if (readExact(buf, 1, deadline)) (buf[0] == 8) ? ack() : nak(); break;
       case 0x15: if (readExact(buf, 1, deadline)) { spi_bus::setPinState(buf[0] != 0); ack(); } break;
       case 0x17: if (readExact(buf, 1, deadline)) { if (buf[0] > 3) nak(); else { spi_bus::setMode(buf[0]); ack(); } } break;
@@ -65,6 +65,9 @@ void run(unsigned long idleTimeoutMs) {
           nak(); break;
         }
         if (slen && !readExact(buf, slen, deadline)) break;
+        if (!safety::destructiveUnlocked() || !safety::outputEnable()) {
+          nak(); break;
+        }
         if (slen && logic::spiOpcodeIsDestructive(buf[0]) &&
             !safety::destructiveUnlocked()) { nak(); break; }
         uint8_t out[512];

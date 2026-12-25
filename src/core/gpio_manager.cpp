@@ -11,7 +11,7 @@ constexpr gpio_num_t kManagedPins[] = {
     GPIO_NUM_39,
 };
 // Input-only (34-39) and strapping/bus pins are never generic-drive targets.
-constexpr int kDrivablePins[] = {13, 14, 25, 26, 27, 32, 33};
+// Power, voltage-select and OE are safety-owned control lines, never generic GPIO.
 void floatPin(gpio_num_t pin) {
   gpio_set_direction(pin, GPIO_MODE_INPUT);
   gpio_pullup_dis(pin);
@@ -28,17 +28,20 @@ void initializeSafeState() {
   gpio_set_level(board::kOutputEnable, 0);
   gpio_set_direction(board::kTargetPower, GPIO_MODE_OUTPUT);
   gpio_set_level(board::kTargetPower, 0);
+  gpio_set_direction(board::kVoltageSelect, GPIO_MODE_OUTPUT);
+  gpio_set_level(board::kVoltageSelect, 0);  // documented safe default: 1.8 V
 }
 bool isManagedTargetPin(int pin) {
   for (gpio_num_t m : kManagedPins) if (static_cast<int>(m) == pin) return true;
   return false;
 }
 bool isDrivablePin(int pin) {
-  for (int d : kDrivablePins) if (d == pin) return true;
-  return false;
+  return pin == 13 || pin == 14 || pin == 32 || pin == 33;
 }
 bool setHighZ(int pin) {
-  if (!isManagedTargetPin(pin)) return false;
+  if (!isManagedTargetPin(pin) || pin == static_cast<int>(board::kOutputEnable) ||
+      pin == static_cast<int>(board::kTargetPower) ||
+      pin == static_cast<int>(board::kVoltageSelect)) return false;
   floatPin(static_cast<gpio_num_t>(pin));
   return true;
 }

@@ -187,6 +187,16 @@ class MicrowireModel:
         self.data = [mask]*words if initial is None else list(initial)
         self.write_enabled = False
         self.faults = faults or Faults()
+        self.busy_polls = 0
+        self.stuck_busy = False
+    def wait_ready(self, timeout_ms=20):
+        if self.stuck_busy:
+            raise DeviceError("Microwire write-cycle busy timeout")
+        deadline = __import__("time").monotonic() + timeout_ms / 1000.0
+        while self.busy_polls > 0:
+            self.busy_polls -= 1
+            if __import__("time").monotonic() >= deadline:
+                raise DeviceError("Microwire write-cycle busy timeout")
     def transfer(self, bits: str, read_bits: int = 0) -> int:
         """bits: '0'/'1' instruction+data stream. Returns read word if any."""
         self.faults.tick()
@@ -196,24 +206,38 @@ class MicrowireModel:
         addr_bits = bits[3:3+self.address_bits]
         rest = bits[3+self.address_bits:]
         addr = int(addr_bits, 2) if addr_bits else 0
-        if opcode == "10":      # READ
-            return self.data[addr % self.words]
+        if opcode == "10":      # READ: dummy zero bit followed by the word
+            raw = self.data[addr % self.words]
+            # A caller requesting only word_bits samples misses the dummy bit
+            # and receives a one-bit-shifted value. The correct transfer asks
+            # for word_bits+1 and masks off the leading dummy bit.
+            return raw if read_bits >= self.word_bits + 1 else raw >> 1
         if opcode == "01":      # WRITE
+            if self.busy_polls:
+                return 0
             if self.write_enabled and len(rest) >= self.word_bits:
                 self.data[addr % self.words] = int(rest[:self.word_bits], 2)
+                self.busy_polls = 5
             return 0
         if opcode == "11":      # ERASE
+            if self.busy_polls:
+                return 0
             if self.write_enabled:
                 self.data[addr % self.words] = (1 << self.word_bits) - 1
+                self.busy_polls = 5
             return 0
         # opcode 00: sub-op in top two address bits
         sub = addr_bits[:2]
+        if self.busy_polls and sub in ("10", "01"):
+            return 0
         if sub == "11": self.write_enabled = True
         elif sub == "00": self.write_enabled = False
         elif sub == "10" and self.write_enabled:   # ERAL
             self.data = [(1 << self.word_bits)-1]*self.words
+            self.busy_polls = 5
         elif sub == "01" and self.write_enabled and len(rest) >= self.word_bits:  # WRAL
             self.data = [int(rest[:self.word_bits], 2)]*self.words
+            self.busy_polls = 5
         return 0
 
 class IteEcModel:

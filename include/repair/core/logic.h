@@ -32,15 +32,21 @@ inline int decodeHex(const char* text, uint8_t* out, size_t maxOut) {
   return static_cast<int>(len / 2);
 }
 
-// SPI NOR / EEPROM opcodes that must never run while locked.
-inline bool spiOpcodeIsDestructive(uint8_t op) {
+// Fail-closed SPI policy: only explicitly known read/status/identity
+// instructions may pass while locked. Every unknown opcode (including
+// 4-byte program/erase, status writes, security registers, AAI and EWSR)
+// is treated as destructive.
+inline bool spiOpcodeIsSafeReadOnly(uint8_t op) {
   switch (op) {
-    case 0x01: case 0x02: case 0x06: case 0x20: case 0x52:
-    case 0x60: case 0xC7: case 0xD8: case 0x32: case 0x38:
+    case 0x03: case 0x0B: case 0x05: case 0x35:
+    case 0x9F: case 0x90: case 0x5A:
       return true;
     default:
       return false;
   }
+}
+inline bool spiOpcodeIsDestructive(uint8_t op) {
+  return !spiOpcodeIsSafeReadOnly(op);
 }
 
 // serprog command map (flashrom protocol v1): bit cmd in byte cmd/8.
@@ -48,8 +54,8 @@ inline void serprogCmdmap(uint8_t out[32]) {
   std::memset(out, 0, 32);
   // SPI-only implementation. Do not advertise parallel port commands
   // until they are connected to real adapter hardware and qualified.
-  const uint8_t cmds[] = {0x00,0x01,0x02,0x03,0x04,0x05,0x07,0x08,
-                          0x10,0x11,0x12,0x13,0x14,0x15,0x17};
+  const uint8_t cmds[] = {0x00,0x01,0x02,0x03,0x04,0x05,
+                          0x10,0x12,0x13,0x14,0x15,0x17};
   for (uint8_t c : cmds) out[c / 8] |= static_cast<uint8_t>(1u << (c % 8));
 }
 
