@@ -401,6 +401,8 @@ class Microwire:
         finally:
             self.b.microwire_transfer(self._special("00"))      # EWDS
     def workflow(self, image, confirm=None, original=None, blank_replacement=False):
+        if len(image) != self.p.capacity:
+            raise ProfileError(f"Microwire image {len(image)} != capacity {self.p.capacity}")
         original_sha = _verify_original(
             self.b, self.read, self.p.capacity, original, blank_replacement, self.p.name)
         _require_confirm(self.p.name, image, confirm)
