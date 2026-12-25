@@ -29,6 +29,7 @@ int main() {
   assert(map[0] & 0x01);                 // NOP
   assert(map[0x10/8] & (1 << (0x10%8))); // SYNCNOP
   assert(map[0x13/8] & (1 << (0x13%8))); // O_SPIOP
+  assert(map[0x16/8] & (1 << (0x16%8))); // bounded S_DELAY
   // Parallel operations must not be advertised until backed by real I/O.
   for (int cmd = 0x09; cmd <= 0x0F; ++cmd)
     assert(!(map[cmd/8] & (1 << (cmd%8))));
