@@ -110,6 +110,8 @@ def main(argv=None) -> int:
     u.add_argument("--lspci", default=""); u.add_argument("--lsblk", default="")
     u.add_argument("--nvme-list", default=""); u.add_argument("--dmesg", default="")
     u.add_argument("--slot", default="")
+    u.add_argument("--confirm-target", action="store_true",
+                   help="confirm the selected physical slot contains the Silicon Power US70")
     u.add_argument("--resistance-ohm", type=float)
     plan = sub.add_parser("plan")
     plan.add_argument("target", choices=["esp","stm32","swd","avr","flashrom",
@@ -135,7 +137,8 @@ def main(argv=None) -> int:
             meter = {}
             if args.resistance_ohm is not None:
                 meter["resistance_3v3_ohm"] = args.resistance_ohm
-            print(us70.build_report(linux=linux, meter=meter, slot=args.slot).to_json())
+            print(us70.build_report(linux=linux, meter=meter, slot=args.slot,
+                                    target_confirmed=args.confirm_target).to_json())
             return 0
         if args.action == "plan":
             image = open(args.image, "rb").read() if os.path.exists(args.image) else b"\x00"
