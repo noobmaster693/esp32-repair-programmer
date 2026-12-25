@@ -80,7 +80,9 @@ def parse_response(lines):
 class SerialBackend:
     """ESP32 over USB serial. pyserial is imported lazily so offline
     simulation and tests never require it."""
-    def __init__(self, port, baud=115200, timeout=5.0, serial_factory=None):
+    def __init__(self, port, baud=115200, timeout=5.0, serial_factory=None,
+                 power_target=False):
+        self.power_target = bool(power_target)
         if serial_factory is None:
             import serial  # noqa
             serial_factory = serial.Serial
@@ -118,6 +120,7 @@ class SerialBackend:
             if not state:
                 state, _ = self.command("status")
                 self._oe_enabled = state.get("output_enable") == "1"
+                self._target_power_enabled = state.get("target_power") == "1"
                 try:
                     self._voltage = float(state.get("target_voltage_select", ""))
                 except (TypeError, ValueError):
@@ -198,4 +201,7 @@ class SerialBackend:
             self.command("safe", timeout=1.0)
         except Exception:
             pass
+        self._oe_enabled = False
+        self._target_power_enabled = False
+        self._unlocked_at = 0.0
         self.ser.close()
