@@ -78,7 +78,3 @@ void run(unsigned long idleTimeoutMs) {
   }
 }
 }  // namespace repair::serprog
-      default: nak(); break;    Serial.flush();
-  }
-}
-}  // namespace repair::serprog
