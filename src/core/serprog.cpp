@@ -17,6 +17,7 @@ bool readExact(uint8_t* buf, size_t len, unsigned long deadline) {
   size_t got = 0;
   while (got < len && static_cast<long>(millis() - deadline) < 0) {
     if (Serial.available()) buf[got++] = static_cast<uint8_t>(Serial.read());
+    else delay(1);  // yield while waiting for fragmented serial frames
   }
   return got == len;
 }
@@ -58,6 +59,13 @@ void run(unsigned long idleTimeoutMs) {
                    if (f == 0) { nak(); break; }
                    spi_bus::setFrequency(f); f = spi_bus::frequency();
                    ack(); for (int i = 0; i < 4; ++i) Serial.write((f >> (8*i)) & 0xFF);
+                 } break;
+      case 0x16: if (readExact(buf, 4, deadline)) {
+                   uint32_t us = buf[0] | (buf[1] << 8) | (buf[2] << 16) |
+                                 (static_cast<uint32_t>(buf[3]) << 24);
+                   if (us > 100000) { nak(); break; }
+                   if (us) delayMicroseconds(us);
+                   ack();
                  } break;
       case 0x13: {  // O_SPIOP
         if (!readExact(buf, 6, deadline)) break;
