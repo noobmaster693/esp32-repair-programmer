@@ -208,6 +208,8 @@ class FakeSerial:
         elif cmd.startswith("voltage "):
             self.voltage = float(cmd.split()[1])
             self.pending = [f"OK voltage volts={self.voltage:.1f}\\n".encode(), b"END\\n"]
+        elif cmd == "sense":
+            self.pending = [f"OK sense raw=1000 volts={self.voltage:.3f} divider=4.03\\n".encode(), b"END\\n"]
         elif cmd in ("lock", "safe"):
             self.oe = False; self.power = False; self.voltage = 1.8
             self.pending = [b"OK safe\\n", b"END\\n"]
