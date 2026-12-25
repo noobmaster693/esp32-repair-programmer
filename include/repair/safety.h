@@ -12,6 +12,7 @@ constexpr uint32_t kUnlockTimeoutMs = 120000;
 bool unlock(const char* phrase);
 void lock();
 bool destructiveUnlocked();   // also enforces expiry and de-energizes on expiry
+void pollExpiry();              // called continuously from loop()
 bool refreshUnlock();          // session keepalive; fails if already locked
 void setVoltageSelect18(bool is18V);
 bool voltageSelect18();
