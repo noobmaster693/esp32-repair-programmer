@@ -77,3 +77,22 @@ flashrom -p serprog:dev=COM5:115200 -r backup.bin
 Record unpowered 3.3 V resistance first. Then rails, then reset/clock, then
 boot evidence — in that order, into one report (`host/prog.py us70`).
 Do not format/sanitize/update firmware as a diagnostic step.
+
+
+## Medium-severity protocol hardening
+- Serial command responses are assembled from complete newline-terminated
+  frames. A timeout poisons that serial session because protocol v2 has no
+  request IDs; reconnect before sending another command so a late reply cannot
+  be mistaken for the next command's response.
+- serprog reports the actual 512-byte operation/transfer limit, implements
+  bounded S_DELAY (maximum 100 ms), yields while receiving fragmented frames,
+  and consumes an oversized O_SPIOP payload before NAK so the next command
+  remains aligned. If a binary frame cannot be fully received before timeout,
+  the session exits rather than treating remaining payload bytes as commands.
+- ITE raw DBGR register access remains blocked until its register map and
+  physical access sequence are qualified. The ID probe is diagnostic only.
+- RPMB is excluded from generic eMMC image operations; even backup/read needs
+  authenticated, device-specific protocol handling.
+- CI actions and the ESP32 PlatformIO platform/core versions are pinned;
+  requested-but-unavailable checks fail in strict verification mode. US70
+  fixture files are loaded and their expected classifications are asserted.
