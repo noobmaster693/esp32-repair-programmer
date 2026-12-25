@@ -23,8 +23,12 @@ void end(gpio_num_t sda, gpio_num_t scl) {
   gpio_pulldown_dis(sda); gpio_pulldown_dis(scl);
 }
 bool write(uint8_t addr, const uint8_t* data, size_t len, uint8_t& wireError) {
+  if (len > 128) { wireError = 0xFD; return false; }
   Wire.beginTransmission(addr);
-  if (len) Wire.write(data, len);
+  if (len && Wire.write(data, len) != len) {
+    Wire.endTransmission(true);
+    wireError = 0xFD; return false;
+  }
   wireError = Wire.endTransmission(true);
   return wireError == 0;
 }
@@ -41,8 +45,12 @@ bool read(uint8_t addr, uint8_t* data, size_t len, uint8_t& wireError) {
 }
 bool writeRead(uint8_t addr, const uint8_t* w, size_t wlen,
                uint8_t* r, size_t rlen, uint8_t& wireError) {
+  if (wlen > 128) { wireError = 0xFD; return false; }
   Wire.beginTransmission(addr);
-  if (wlen) Wire.write(w, wlen);
+  if (wlen && Wire.write(w, wlen) != wlen) {
+    Wire.endTransmission(true);
+    wireError = 0xFD; return false;
+  }
   wireError = Wire.endTransmission(false);   // repeated start
   if (wireError != 0) return false;
   return read(addr, r, rlen, wireError);
