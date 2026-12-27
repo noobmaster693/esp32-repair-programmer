@@ -169,7 +169,7 @@ class SpiNor:
         if preserve:
             if original is None:
                 raise SafetyError("preserve ranges require the original image")
-            image = preserve_ranges(image, original, preserve)
+            image = preserve_ranges(image, original, preserve, image_offset=offset)
         _require_confirm(self.p.name, image, confirm)
 
         requested_end = offset + len(image)
@@ -304,6 +304,8 @@ class I2cEeprom:
 
     def _workflow_impl(self, image, offset=0, confirm=None, original=None,
                  blank_replacement=False, preserve=()):
+        if not image:
+            raise ProfileError("empty I2C EEPROM image; refusing a no-op write")
         check_image_size(image, self.p.capacity, offset,
                          allow_partial=(offset != 0 or len(image) != self.p.capacity))
         original_sha = _verify_original(
@@ -311,7 +313,7 @@ class I2cEeprom:
         if preserve:
             if original is None:
                 raise SafetyError("preserve ranges require a verified original image")
-            image = preserve_ranges(image, original, preserve)
+            image = preserve_ranges(image, original, preserve, image_offset=offset)
         _require_confirm(self.p.name, image, confirm)
         log = {"device": self.p.name, "offset": offset, "length": len(image),
                "image_sha256": sha256(image), "original_sha256": original_sha, "steps": []}

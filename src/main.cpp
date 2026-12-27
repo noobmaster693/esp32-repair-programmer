@@ -15,6 +15,8 @@ void setup() {
   repair::command_protocol::begin();
 }
 void loop() {
+  // De-energize on unlock expiry even when no command arrives.
+  repair::safety::pollExpiry();
   repair::command_protocol::poll();
   delay(1);
 }

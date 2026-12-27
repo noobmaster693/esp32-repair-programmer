@@ -50,14 +50,22 @@ def apply_edit(image: bytes, offset: int, patch: bytes) -> bytes:
     out = bytearray(image); out[offset:offset+len(patch)] = patch
     return bytes(out)
 
-def preserve_ranges(new_image: bytes, original: bytes, ranges) -> bytes:
+def preserve_ranges(new_image: bytes, original: bytes, ranges,
+                    image_offset: int = 0) -> bytes:
     """Copy device-specific regions (serials, calibration) from the original
-    into the intended image before programming."""
+    into the intended image before programming.
+
+    Ranges are device-absolute offsets. ``image_offset`` is the device offset
+    at which ``new_image`` will be programmed, so a range at device offset
+    ``o`` lands at ``o - image_offset`` in the image and is read from ``o``
+    in the (full-capacity) original. Ranges outside the image span are
+    refused rather than silently preserving the wrong bytes."""
     out = bytearray(new_image)
     for offset, length in ranges:
         check_range(len(original), offset, length, "preserve")
-        check_range(len(out), offset, length, "preserve")
-        out[offset:offset+length] = original[offset:offset+length]
+        check_range(len(out), offset - image_offset, length, "preserve")
+        start = offset - image_offset
+        out[start:start+length] = original[offset:offset+length]
     return bytes(out)
 
 def parse_intel_hex(text: str) -> tuple[int, bytes]:
